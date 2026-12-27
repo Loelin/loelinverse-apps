@@ -1,0 +1,19 @@
+name: Main
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+jobs:
+  apps:
+    uses: TactilityProject/TactilityAppPublisher/.github/workflows/publish.yml@main
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    with:
+      target: pages
+      publish_branches: main

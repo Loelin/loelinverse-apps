@@ -1,0 +1,22 @@
+# Build output
+build/
+.ccache/
+cmake-build-*/
+CMakeCache.txt
+CMakeFiles/
+sdkconfig
+sdkconfig.old
+dependencies.lock
+
+# Local Tactility tooling state
+.tactility/
+.vscode/
+.idea/
+
+# Python
+__pycache__/
+*.pyc
+
+# OS / editor
+.DS_Store
+*.bak

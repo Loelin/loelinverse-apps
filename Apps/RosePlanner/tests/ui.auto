@@ -1,0 +1,346 @@
+# RosePlanner UI flow for Automatron (run on the Tab5).
+#
+# Covers the default month board, the overflow-menu view switch, Day view with
+# two-hour panels, Notes as their own section, in-place editing, quick add,
+# local persistence across app restarts, and the Calendars panel (hide/show, add
+# and remove a local calendar). It does not depend on today's date, so it also
+# runs on other days.
+
+start com.oneill.roseplanner
+wait app com.oneill.roseplanner
+
+# A tap dismisses any idle launcher overlay (its particles keep wait settle from
+# settling). On the toolbar title it is harmless when no overlay is showing.
+tap 640 40
+wait settle
+
+# Month is the default view: no time row or hour panel labels, and overflowing
+# days show all items as squares next to the day number rather than bars or a
+# "+N" text label.
+check missing label[text="00-04"]
+check missing label[text="00-02"]
+check missing "Day / Night"
+check missing label[text="+2"]
+check missing label[text="+3"]
+check exists label[text="Mon"]
+# Month/Week keep the close button;  is only the previous-week arrow here.
+check exists icon_button[text="\uE5CD"]
+check count icon_button[text="\uE314"] 1
+
+# Overflow menu (three-dot toolbar action) holds the view switch.
+click icon_button[text="\uE5D4"]
+wait settle
+check exists "Month view"
+check exists "Week view"
+check exists "Day view"
+check exists "Calendars"
+click "Week view"
+wait settle
+
+# Week view fills the same 7 x 6 board with seven copies of each time label.
+check exists label[text="00-04"]
+check count label[text="00-04"] 7
+check count label[text="08-12"] 7
+check count label[text="20-24"] 7
+check missing label[text="Mon"]
+check missing "Day / Night"
+
+# Tapping a week cell opens that day straight in Day view. The toolbar's
+# top-left button is a back arrow there and returns to Week view, not the app
+# list; Today then returns to the current date before the editing checks below.
+tap 90 170
+wait settle
+check exists label[text="Day / Night"]
+check exists label[text="00-02"]
+check missing label[text="00-04"]
+# The close button is replaced by a back arrow (the first \uE314 button; the
+# second is the previous-day arrow).
+check missing icon_button[text="\uE5CD"]
+check count icon_button[text="\uE314"] 2
+click icon_button[text="\uE314"]:nth(0)
+wait settle
+check exists label[text="00-04"]
+check count label[text="00-04"] 7
+check missing "Day / Night"
+check exists icon_button[text="\uE5CD"]
+tap 90 170
+wait settle
+check exists label[text="Day / Night"]
+click icon_button[text="\uEF4A"]
+wait settle
+
+# Day view: left column with twelve two-hour panels, right column with details.
+# Choosing Day view from the menu while already there just closes the menu.
+click icon_button[text="\uE5D4"]
+wait settle
+check exists "Day view"
+click "Day view"
+wait settle
+check exists label[text="Day / Night"]
+check exists label[text="Day 06-18"]
+check exists label[text="Night 18-06"]
+check missing label[text="Mon"]
+check missing label[text="00-04"]
+check count label[text="00-02"] 1
+check count label[text="02-04"] 1
+check count label[text="04-06"] 1
+check count label[text="06-08"] 1
+check count label[text="08-10"] 1
+check count label[text="10-12"] 1
+check count label[text="12-14"] 1
+check count label[text="14-16"] 1
+check count label[text="16-18"] 1
+check count label[text="18-20"] 1
+check count label[text="20-22"] 1
+check count label[text="22-24"] 1
+check exists label[text*="Scheduled ("]
+check exists label[text*="Notes ("]
+check exists "Details"
+check exists "+ Add"
+check exists textarea
+
+# Quick add sits at the top and submits with the plus-only button; a note lands
+# in the separate Notes section.
+settext textarea:nth(0) "note: Test idea"
+wait settle
+click "+"
+wait settle
+check exists label[text="Test idea"]
+check exists label[text="No note text"]
+
+# Quick add a timed event with a colour token.
+settext textarea:nth(0) "Dentist 8am !teal"
+wait settle
+click "+"
+wait settle
+check exists label[text="Dentist"]
+check exists label[text="08:00  Event"]
+
+# Edit the note in place: title + note text, then Save.
+click 'obj[text="Test idea"][clickable]:any'
+wait settle
+check exists "Edit item"
+check text textarea:nth(0) "Test idea"
+check exists label[text="Note text"]
+check exists "Delete"
+settext textarea:nth(0) "Renamed idea"
+settext textarea:nth(1) "Body line"
+wait settle
+click "Save"
+wait settle
+check missing "Edit item"
+check missing label[text="Test idea"]
+check exists label[text="Renamed idea"]:any
+check exists label[text="Body line"]:any
+
+# Edit the event: switch type to Task, mark completed and step the time.
+# The row selector skips the non-clickable timeline chip with the same title.
+click 'obj[text="Dentist"][clickable]'
+wait settle
+check exists "Edit item"
+check text textarea:nth(0) "Dentist"
+check exists label[text="08:00"]
+check missing label[text="Status"]
+click "Task"
+wait settle
+check checked obj[text="Task"]
+check exists label[text="Status"]
+check text textarea:nth(0) "Dentist"
+click "Completed"
+wait settle
+check checked obj[text="Completed"]
+click "+"
+wait settle
+check exists label[text="08:30"]
+click "Save"
+wait settle
+check missing "Edit item"
+check exists label[text="08:30  Task  Done"]
+
+# Reopen and Delete the task.
+click 'obj[text="Dentist"][clickable]'
+wait settle
+check exists "Edit item"
+click "Delete"
+wait settle
+check missing label[text="Dentist"]:any
+check missing label[text="08:30  Task  Done"]
+
+# Delete the note as well.
+click 'obj[text="Renamed idea"][clickable]:any'
+wait settle
+click "Delete"
+wait settle
+check missing label[text="Renamed idea"]:any
+check missing label[text="Body line"]:any
+
+# New item: Cancel discards the draft.
+click "+ Add"
+wait settle
+check exists "New item"
+check missing "Delete"
+settext textarea:nth(0) "Should not save"
+wait settle
+click "Cancel"
+wait settle
+check missing "Should not save"
+check exists "Details"
+
+# Persistence: a quick-added note survives closing and reopening the app.
+settext textarea:nth(0) "note: Persist check"
+wait settle
+click "+"
+wait settle
+check exists label[text="Persist check"]:any
+stop com.oneill.roseplanner
+wait stopped com.oneill.roseplanner
+start com.oneill.roseplanner
+wait app com.oneill.roseplanner
+tap 640 40
+wait settle
+# The app reopens on today in Month view; return to Day view.
+click icon_button[text="\uE5D4"]
+wait settle
+click "Day view"
+wait settle
+check exists label[text="Persist check"]:any
+check exists label[text*="Notes ("]
+
+# Deleting it is persisted as well.
+click 'obj[text="Persist check"][clickable]:any'
+wait settle
+check exists "Edit item"
+click "Delete"
+wait settle
+check missing label[text="Persist check"]:any
+stop com.oneill.roseplanner
+wait stopped com.oneill.roseplanner
+start com.oneill.roseplanner
+wait app com.oneill.roseplanner
+tap 640 40
+wait settle
+click icon_button[text="\uE5D4"]
+wait settle
+click "Day view"
+wait settle
+check missing label[text="Persist check"]:any
+
+# Leave a note for the calendar visibility checks below, so this flow also
+# works on the empty planner a fresh install starts with.
+settext textarea:nth(0) "note: Visibility check"
+wait settle
+click "+"
+wait settle
+check exists label[text="Visibility check"]:any
+
+# Back to Month view through the same overflow menu.
+click icon_button[text="\uE5D4"]
+wait settle
+check exists "Month view"
+check exists "Week view"
+check exists "Day view"
+click "Month view"
+wait settle
+check missing label[text="00-02"]
+check missing "Day / Night"
+check exists label[text="Mon"]
+check exists label[text="Visibility check"]:any
+
+# Calendars panel: hiding Personal removes its items from every view.
+click icon_button[text="\uE5D4"]
+wait settle
+check exists "Calendars"
+click "Calendars"
+wait settle
+check exists label[text="Calendars"]
+check exists label[text="Personal"]
+check exists label[text*="Local calendar"]
+check exists "Hide"
+check missing icon_button[text="\uE5CD"]
+click "Hide"
+wait settle
+check exists "Show"
+check exists label[text*="hidden"]
+# The close button is only on Month/Week; on Calendars it is a back arrow that
+# returns to the last board view.
+click icon_button[text="\uE314"]:nth(0)
+wait settle
+check exists label[text="Mon"]
+check missing label[text="Visibility check"]:any
+check exists icon_button[text="\uE5CD"]
+
+# Showing it again brings the items back.
+click icon_button[text="\uE5D4"]
+wait settle
+click "Calendars"
+wait settle
+click "Show"
+wait settle
+check exists "Hide"
+click icon_button[text="\uE5D4"]
+wait settle
+click "Month view"
+wait settle
+check exists label[text="Visibility check"]:any
+
+# Add a local calendar, hide and show it, then delete it again (it is empty).
+click icon_button[text="\uE5D4"]
+wait settle
+click "Calendars"
+wait settle
+click "+ Add"
+wait settle
+check exists label[text="Calendar 2"]
+check exists "Delete"
+check count label[text="Hide"] 2
+click 'obj[text="Hide"]:nth(1)'
+wait settle
+check exists "Show"
+check count label[text="Hide"] 1
+click "Show"
+wait settle
+check count label[text="Hide"] 2
+click "Delete"
+wait settle
+check missing label[text="Calendar 2"]:any
+check count label[text="Hide"] 1
+check missing "Delete":any
+click icon_button[text="\uE5D4"]
+wait settle
+click "Month view"
+wait settle
+check missing label[text="00-02"]
+check exists label[text="Mon"]
+
+# Tapping a day cell in Month view switches straight to Day view for that date,
+# and the toolbar's back arrow returns to Month view (the app stays open).
+tap 90 170
+wait settle
+check exists label[text="Day / Night"]
+check exists label[text="00-02"]
+check exists "Details"
+check missing label[text="Mon"]
+check missing icon_button[text="\uE5CD"]
+check count icon_button[text="\uE314"] 2
+click icon_button[text="\uE314"]:nth(0)
+wait settle
+check exists label[text="Mon"]
+check missing label[text="00-02"]
+check missing "Day / Night"
+check exists icon_button[text="\uE5CD"]
+
+# Delete the visibility-check note so the database is left clean.
+click icon_button[text="\uE5D4"]
+wait settle
+click "Day view"
+wait settle
+check exists label[text="Visibility check"]:any
+click 'obj[text="Visibility check"][clickable]:any'
+wait settle
+click "Delete"
+wait settle
+check missing label[text="Visibility check"]:any
+click icon_button[text="\uE314"]:nth(0)
+wait settle
+check exists label[text="Mon"]
+check missing label[text="00-02"]
