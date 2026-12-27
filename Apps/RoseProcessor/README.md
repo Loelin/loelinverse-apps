@@ -69,13 +69,13 @@ export TACTILITY_SDK_PATH="$HOME/.tactility"
 ./tt app build --path Apps/RoseProcessor
 ```
 
-The package is `Apps/RoseProcessor/build/com.oneill.roseprocessor.app` and supports
+The package is `Apps/RoseProcessor/build/com.loelin.roseprocessor.app` and supports
 `m5stack-tab5` (`esp32p4`) and `lilygo-t-watch-ultra` (`esp32s3`).
 
 ## Install
 
 ```sh
-./tt app install Apps/RoseProcessor/build/com.oneill.roseprocessor.app --host <device-ip-or-host>
+./tt app install Apps/RoseProcessor/build/com.loelin.roseprocessor.app --host <device-ip-or-host>
 ```
 
 Or push the package to the SD card and install it from the Files app. It appears in the launcher

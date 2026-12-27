@@ -23,7 +23,7 @@
 namespace {
 
 /** Must match manifest.properties' app.id; used for the user data directory. */
-constexpr const char* APP_ID = "com.oneill.roseplanner";
+constexpr const char* APP_ID = "com.loelin.roseplanner";
 constexpr auto* TAG = "RosePlanner";
 
 /**

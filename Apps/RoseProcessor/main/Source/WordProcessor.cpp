@@ -624,7 +624,7 @@ bool ensureDirectory(const char* path) {
 
 bool settingsPath(std::string& path) {
     char buffer[256] = {};
-    if (app_paths_get_user_data_path("com.oneill.roseprocessor", "settings.txt", buffer, sizeof(buffer)) != ERROR_NONE) {
+    if (app_paths_get_user_data_path("com.loelin.roseprocessor", "settings.txt", buffer, sizeof(buffer)) != ERROR_NONE) {
         return false;
     }
     path = buffer;
@@ -675,7 +675,7 @@ void saveSettings(Context* ctx) {
         return;
     }
     char directory[256] = {};
-    if (app_paths_get_user_data_directory("com.oneill.roseprocessor", directory, sizeof(directory)) == ERROR_NONE) {
+    if (app_paths_get_user_data_directory("com.loelin.roseprocessor", directory, sizeof(directory)) == ERROR_NONE) {
         ensureDirectory(directory);
     }
     FILE* file = fopen(path.c_str(), "w");

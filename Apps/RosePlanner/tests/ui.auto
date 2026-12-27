@@ -6,8 +6,8 @@
 # and remove a local calendar). It does not depend on today's date, so it also
 # runs on other days.
 
-start com.oneill.roseplanner
-wait app com.oneill.roseplanner
+start com.loelin.roseplanner
+wait app com.loelin.roseplanner
 
 # A tap dismisses any idle launcher overlay (its particles keep wait settle from
 # settling). On the toolbar title it is harmless when no overlay is showing.
@@ -192,10 +192,10 @@ wait settle
 click "+"
 wait settle
 check exists label[text="Persist check"]:any
-stop com.oneill.roseplanner
-wait stopped com.oneill.roseplanner
-start com.oneill.roseplanner
-wait app com.oneill.roseplanner
+stop com.loelin.roseplanner
+wait stopped com.loelin.roseplanner
+start com.loelin.roseplanner
+wait app com.loelin.roseplanner
 tap 640 40
 wait settle
 # The app reopens on today in Month view; return to Day view.
@@ -213,10 +213,10 @@ check exists "Edit item"
 click "Delete"
 wait settle
 check missing label[text="Persist check"]:any
-stop com.oneill.roseplanner
-wait stopped com.oneill.roseplanner
-start com.oneill.roseplanner
-wait app com.oneill.roseplanner
+stop com.loelin.roseplanner
+wait stopped com.loelin.roseplanner
+start com.loelin.roseplanner
+wait app com.loelin.roseplanner
 tap 640 40
 wait settle
 click icon_button[text="\uE5D4"]

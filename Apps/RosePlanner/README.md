@@ -179,7 +179,7 @@ planner.db.tmp    temporary file while a save is in progress
 planner.db.bak    an unreadable database moved aside for recovery
 ```
 
-On the Tab5 the root is `/sdcard/tactility/appdata/com.oneill.roseplanner/`.
+On the Tab5 the root is `/sdcard/tactility/appdata/com.loelin.roseplanner/`.
 
 - **Load and first run.** The database is loaded once when the window is
   created. If `planner.db` does not exist yet, the app creates an empty database
@@ -317,7 +317,7 @@ Requires the Tactility build tooling and ESP-IDF v6.1 exported in the shell.
 ```sh
 source ~/.espressif/v6.1/esp-idf/export.sh
 ./tt app build --path Apps/RosePlanner -a esp32p4
-./tt app install Apps/RosePlanner/build/com.oneill.roseplanner.app --host tarden.local
+./tt app install Apps/RosePlanner/build/com.loelin.roseplanner.app --host tarden.local
 ./tt app run --path Apps/RosePlanner --host tarden.local
 ```
 
