@@ -24,9 +24,9 @@ constexpr int DAY_END_PANEL = 9;   // 18:00 (exclusive)
 
 constexpr int OUTER_PAD = 4;
 constexpr int CELL_GAP = 3;
-constexpr int CELL_RADIUS = 8;
+constexpr int CELL_RADIUS = 0;
 constexpr int HEADER_EXTRA_HEIGHT = 8;
-constexpr int HEADER_RADIUS = 6;
+constexpr int HEADER_RADIUS = 0;
 
 constexpr int CELL_PAD_X = 6;
 constexpr int DAY_LABEL_X = 1;
@@ -38,7 +38,7 @@ constexpr int BARS_TOP_GAP = 3;
 constexpr int BARS_BOTTOM_PAD = 5;
 constexpr int BAR_GAP = 3;
 constexpr int BAR_EXTRA_HEIGHT = 3;
-constexpr int BAR_RADIUS = 5;
+constexpr int BAR_RADIUS = 0;
 
 struct Metrics {
     int boardWidth = 0;
@@ -88,6 +88,13 @@ const char* weekSlotLabel(int slot);
 int dayPanelForMinutes(int startMinutes);
 /** True for panels 3-8 (06:00-17:59); the rest belong to the night band. */
 bool isDayPanel(int panel);
+/** True when minutes since midnight falls in the day window [start, end). */
+bool isDayMinutes(int minutes, int dayStartMinutes, int dayEndMinutes);
+/**
+ * True when a panel's midpoint falls in the day window [start, end):
+ * boundaries are configurable in the Options view, defaulting to 06:00-18:00.
+ */
+bool isDayPanel(int panel, int dayStartMinutes, int dayEndMinutes);
 /** "00-02", "02-04", ... "22-24". */
 const char* dayPanelLabel(int panel);
 

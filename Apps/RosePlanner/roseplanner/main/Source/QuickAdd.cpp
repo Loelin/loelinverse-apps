@@ -203,10 +203,18 @@ bool isTaskVerb(const std::string& word) {
 std::string defaultTitle(PlannerItemKind kind) {
     switch (kind) {
         case PlannerItemKind::Note: return "Untitled note";
-        case PlannerItemKind::Task: return "New task";
+        case PlannerItemKind::Task: return "New todo";
         case PlannerItemKind::Event: break;
     }
     return "New event";
+}
+
+std::string trimWhitespace(const std::string& text) {
+    size_t start = 0;
+    size_t end = text.size();
+    while (start < end && std::isspace(static_cast<unsigned char>(text[start]))) ++start;
+    while (end > start && std::isspace(static_cast<unsigned char>(text[end - 1]))) --end;
+    return text.substr(start, end - start);
 }
 
 std::string capitalizeFirst(std::string text) {
@@ -220,6 +228,35 @@ std::string capitalizeFirst(std::string text) {
 }
 
 } // namespace
+
+QuickCommandResult parseQuickCommand(const std::string& text) {
+    QuickCommandResult result;
+    const std::string trimmed = trimWhitespace(text);
+    if (trimmed.empty() || trimmed[0] != '/') return result;
+    result.isCommand = true;
+
+    size_t end = 1;
+    while (end < trimmed.size() && !std::isspace(static_cast<unsigned char>(trimmed[end]))) ++end;
+    std::string word = lower(trimmed.substr(1, end - 1));
+    while (!word.empty() && word.back() == ':') word.pop_back();
+    result.argument = trimWhitespace(trimmed.substr(end));
+
+    if (word == "event" || word == "e") result.command = QuickCommand::Event;
+    else if (word == "todo" || word == "task" || word == "t") result.command = QuickCommand::Todo;
+    else if (word == "note" || word == "n") result.command = QuickCommand::Note;
+    else if (word == "today") result.command = QuickCommand::Today;
+    else if (word == "month" || word == "m") result.command = QuickCommand::Month;
+    else if (word == "week" || word == "w") result.command = QuickCommand::Week;
+    else if (word == "day" || word == "d") result.command = QuickCommand::Day;
+    else if (word == "calendars" || word == "calendar" || word == "cal" || word == "c") result.command = QuickCommand::Calendars;
+    else if (word == "options" || word == "option" || word == "opt" || word == "settings" || word == "s") {
+        result.command = QuickCommand::Options;
+    } else if (word == "sync") result.command = QuickCommand::Sync;
+    else return result;
+
+    result.valid = true;
+    return result;
+}
 
 QuickAddResult parseQuickAdd(const std::string& text, const PlannerDate& today, const PlannerDate& defaultDate) {
     QuickAddResult result;
@@ -259,15 +296,22 @@ QuickAddResult parseQuickAdd(const std::string& text, const PlannerDate& today, 
         }
     };
 
-    // Optional explicit kind prefix, e.g. "note: party checklist".
+    // Optional explicit kind prefix, e.g. "note: party checklist", or a slash
+    // quick action such as "/todo pay rent". Bare words are left as titles.
     PlannerItemKind kind = PlannerItemKind::Event;
     bool explicitKind = false;
-    if (normalized[0] == "note:" || normalized[0] == "task:" || normalized[0] == "todo:" ||
-        normalized[0] == "event:") {
+    const std::string& rawPrefix = normalized[0];
+    const bool slashPrefixed = rawPrefix.size() > 1 && rawPrefix[0] == '/';
+    const bool colonSuffixed = rawPrefix.size() > 1 && rawPrefix.back() == ':';
+    std::string prefix = slashPrefixed ? rawPrefix.substr(1) : rawPrefix;
+    while (!prefix.empty() && prefix.back() == ':') prefix.pop_back();
+    if ((slashPrefixed || colonSuffixed) &&
+        (prefix == "note" || prefix == "n" || prefix == "task" || prefix == "todo" || prefix == "t" ||
+            prefix == "event" || prefix == "e")) {
         explicitKind = true;
         used[0] = true;
-        if (normalized[0] == "note:") kind = PlannerItemKind::Note;
-        else if (normalized[0] == "event:") kind = PlannerItemKind::Event;
+        if (prefix == "note" || prefix == "n") kind = PlannerItemKind::Note;
+        else if (prefix == "event" || prefix == "e") kind = PlannerItemKind::Event;
         else kind = PlannerItemKind::Task;
     }
 

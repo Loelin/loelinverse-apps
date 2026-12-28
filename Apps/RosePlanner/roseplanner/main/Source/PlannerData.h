@@ -15,9 +15,11 @@
 // Version 2 adds multiple calendars: local calendars and (scaffolding for
 // CalDAV) remote calendars grouped under accounts, items tagged with a
 // calendar and sync metadata, and tombstones for local deletions of synced
-// items. Version 1 files are upgraded in memory when read.
+// items. Version 3 appends the per-event reminder lead time (minutes before
+// start, -1 for none) to each item record. Older files are upgraded in memory
+// when read.
 
-constexpr uint32_t PLANNER_DB_VERSION = 2;
+constexpr uint32_t PLANNER_DB_VERSION = 3;
 constexpr uint32_t PLANNER_OLDEST_DB_VERSION = 1;
 constexpr uint32_t PLANNER_LOCAL_ACCOUNT_ID = 0;
 constexpr uint32_t PLANNER_DEFAULT_CALENDAR_ID = 1;
@@ -110,14 +112,14 @@ void upgradePlannerDb(PlannerDb& db);
 /**
  * Serializes the database as UTF-8 text, one record per line:
  *
- *   version: 2
+ *   version: 3
  *   seeded: 1
  *   next_id: 12
  *   next_account_id: 1
  *   next_calendar_id: 3
  *   account: id|name|serverUrl|username
  *   calendar: id|accountId|name|color|visible|readOnly|remoteUrl|syncToken|ctag|lastSync
- *   item: YYYY-MM-DD|id|kind|color|done|start|created|modified|calendarId|uid|etag|syncedModified|remoteModified|dirty|title|notes
+ *   item: YYYY-MM-DD|id|kind|color|done|start|created|modified|calendarId|uid|etag|syncedModified|remoteModified|dirty|title|notes|reminder
  *   deleted: YYYY-MM-DD|calendarId|uid|etag
  *
  * Text fields escape backslash, pipe, newline and carriage return as \\, \p,
@@ -126,11 +128,12 @@ void upgradePlannerDb(PlannerDb& db);
 std::string serializePlannerDb(const PlannerDb& db);
 
 /**
- * Parses a version 1 or 2 database into the current in-memory layout. Returns
- * false when the text has no supported version header. Version 1 items are
- * upgraded to the default calendar with empty sync metadata; db.version keeps
- * the version that was read so a caller can save the upgraded file. Malformed
- * record lines are skipped; missing, zero or duplicate ids get fresh ids.
+ * Parses a version 1, 2 or 3 database into the current in-memory layout.
+ * Returns false when the text has no supported version header. Version 1 items
+ * are upgraded to the default calendar with empty sync metadata; version 2
+ * items get no reminder. db.version keeps the version that was read so a
+ * caller can save the upgraded file. Malformed record lines are skipped;
+ * missing, zero or duplicate ids get fresh ids.
  */
 bool parsePlannerDb(const std::string& text, PlannerDb& out);
 

@@ -8,6 +8,9 @@
 struct PlannerSurfaces {
     lv_color_t weekdayCell {};
     lv_color_t weekendCell {};
+    /** Alternate-column tones used when banded columns are enabled. */
+    lv_color_t bandedCell {};
+    lv_color_t bandedWeekendCell {};
     /** Quieter, darker/lower-saturation tone for night rows in Day view. */
     lv_color_t nightCell {};
     lv_color_t ink {};

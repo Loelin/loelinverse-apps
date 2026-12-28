@@ -2,6 +2,7 @@
 
 #include "BoardMath.h"
 #include "ColorMath.h"
+#include "Reminder.h"
 
 #include <algorithm>
 #include <utility>
@@ -116,10 +117,11 @@ void splitFields(const std::string& text, std::vector<std::string>& fields) {
     fields.push_back(std::move(current));
 }
 
-bool parseItemLine(const std::string& value, bool legacy, int& key, PlannerItem& item) {
+bool parseItemLine(const std::string& value, uint32_t version, int& key, PlannerItem& item) {
     std::vector<std::string> fields;
     splitFields(value, fields);
-    const size_t expected = legacy ? 10 : 16;
+    const bool legacy = version <= 1;
+    const size_t expected = legacy ? 10 : (version == 2 ? 16 : 17);
     if (fields.size() != expected) return false;
 
     PlannerItem parsed {};
@@ -171,6 +173,13 @@ bool parseItemLine(const std::string& value, bool legacy, int& key, PlannerItem&
     }
     parsed.title = fields[titleIndex];
     parsed.notes = fields[titleIndex + 1];
+    if (version >= 3) {
+        int reminder = REMINDER_NONE;
+        if (parseIntField(fields[titleIndex + 2], reminder) && reminderValid(reminder)) {
+            parsed.reminderMinutes = reminder;
+        }
+        if (parsed.kind != PlannerItemKind::Event || parsed.startMinutes < 0) parsed.reminderMinutes = REMINDER_NONE;
+    }
     item = std::move(parsed);
     return true;
 }
@@ -353,6 +362,9 @@ void upgradePlannerDb(PlannerDb& db) {
             if (item.calendarId == 0 || findCalendar(db, item.calendarId) == nullptr) {
                 item.calendarId = PLANNER_DEFAULT_CALENDAR_ID;
             }
+            if (item.kind != PlannerItemKind::Event || item.startMinutes < 0 || !reminderValid(item.reminderMinutes)) {
+                item.reminderMinutes = REMINDER_NONE;
+            }
             if (item.id != 0) maxItemId = std::max(maxItemId, item.id);
         }
     }
@@ -406,7 +418,8 @@ std::string serializePlannerDb(const PlannerDb& db) {
                 std::to_string(item.modified) + "|" + std::to_string(item.calendarId) + "|" +
                 escapeField(item.uid) + "|" + escapeField(item.etag) + "|" +
                 std::to_string(item.syncedModified) + "|" + std::to_string(item.remoteModified) + "|" +
-                (item.dirty ? "1" : "0") + "|" + escapeField(item.title) + "|" + escapeField(item.notes) + "\n";
+                (item.dirty ? "1" : "0") + "|" + escapeField(item.title) + "|" + escapeField(item.notes) + "|" +
+                std::to_string(item.reminderMinutes) + "\n";
         }
     }
     for (const PlannerTombstone& tombstone : db.tombstones) {
@@ -419,7 +432,7 @@ std::string serializePlannerDb(const PlannerDb& db) {
 bool parsePlannerDb(const std::string& text, PlannerDb& out) {
     PlannerDb parsed;
     bool seenVersion = false;
-    bool legacy = false;
+    uint32_t version = 0;
     std::vector<std::pair<int, PlannerItem>> loaded;
     std::vector<PlannerTombstone> loadedTombstones;
 
@@ -443,11 +456,11 @@ bool parsePlannerDb(const std::string& text, PlannerDb& out) {
         if (!value.empty() && value.front() == ' ') value.erase(value.begin());
 
         if (key == "version") {
-            uint32_t version = 0;
-            if (!parseUint32(value, version)) return false;
-            if (version < PLANNER_OLDEST_DB_VERSION || version > PLANNER_DB_VERSION) return false;
+            uint32_t fileVersion = 0;
+            if (!parseUint32(value, fileVersion)) return false;
+            if (fileVersion < PLANNER_OLDEST_DB_VERSION || fileVersion > PLANNER_DB_VERSION) return false;
+            version = fileVersion;
             parsed.version = version;
-            legacy = version == 1;
             seenVersion = true;
             continue;
         }
@@ -479,7 +492,9 @@ bool parsePlannerDb(const std::string& text, PlannerDb& out) {
         } else if (key == "item") {
             int dateKey = 0;
             PlannerItem item;
-            if (parseItemLine(value, legacy, dateKey, item)) loaded.emplace_back(dateKey, std::move(item));
+            if (seenVersion && parseItemLine(value, version, dateKey, item)) {
+                loaded.emplace_back(dateKey, std::move(item));
+            }
             // A malformed item line is skipped so the rest of the database stays usable.
         } else if (key == "deleted") {
             PlannerTombstone tombstone;

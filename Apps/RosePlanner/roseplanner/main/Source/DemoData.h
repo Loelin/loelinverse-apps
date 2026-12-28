@@ -39,6 +39,9 @@ struct PlannerItem {
     uint32_t syncedModified = 0;
     uint32_t remoteModified = 0;
     bool dirty = false;
+
+    /** Minutes before start to notify (-1 = no reminder, 0 = at start); timed events only. */
+    int reminderMinutes = -1;
 };
 
 /** Events first, then open tasks, then notes, then completed tasks. */

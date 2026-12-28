@@ -12,14 +12,13 @@ wait app com.loelin.roseplanner
 # A tap dismisses any idle launcher overlay (its particles keep wait settle from
 # settling). On the toolbar title it is harmless when no overlay is showing.
 tap 640 40
-wait settle
 
 # Month is the default view: no time row or hour panel labels, and overflowing
 # days show all items as squares next to the day number rather than bars or a
 # "+N" text label.
 check missing label[text="00-04"]
 check missing label[text="00-02"]
-check missing "Day / Night"
+check missing label[text="\uE90F\uF159"]
 check missing label[text="+2"]
 check missing label[text="+3"]
 check exists label[text="Mon"]
@@ -29,13 +28,12 @@ check count icon_button[text="\uE314"] 1
 
 # Overflow menu (three-dot toolbar action) holds the view switch.
 click icon_button[text="\uE5D4"]
-wait settle
 check exists "Month view"
 check exists "Week view"
 check exists "Day view"
-check exists "Calendars"
+check missing "Calendars"
+check exists "Options"
 click "Week view"
-wait settle
 
 # Week view fills the same 7 x 6 board with seven copies of each time label.
 check exists label[text="00-04"]
@@ -43,14 +41,31 @@ check count label[text="00-04"] 7
 check count label[text="08-12"] 7
 check count label[text="20-24"] 7
 check missing label[text="Mon"]
-check missing "Day / Night"
+check missing label[text="\uE90F\uF159"]
+
+# Week view keeps the toolbar quick-add shortcut too: it opens the dialog for
+# the selected day, adds a note to the Week board, and the note is cleaned up
+# again in Day view.
+check exists icon_button[text="\uE145"]
+click icon_button[text="\uE145"]
+check exists label[text="Quick add"]
+settext textarea:nth(0) "note: Week shortcut note"
+click "Add"
+check exists label[text="Week shortcut note"]
+check missing label[text="Quick add"]
+click icon_button[text="\uE5D4"]
+click "Day view"
+click 'obj[text="Week shortcut note"][clickable]'
+click "Delete"
+check missing label[text="Week shortcut note"]
+click icon_button[text="\uE314"]:nth(0)
+check exists label[text="00-04"]
 
 # Tapping a week cell opens that day straight in Day view. The toolbar's
 # top-left button is a back arrow there and returns to Week view, not the app
 # list; Today then returns to the current date before the editing checks below.
 tap 90 170
-wait settle
-check exists label[text="Day / Night"]
+check exists label[text="\uE90F\uF159"]
 check exists label[text="00-02"]
 check missing label[text="00-04"]
 # The close button is replaced by a back arrow (the first \uE314 button; the
@@ -58,27 +73,24 @@ check missing label[text="00-04"]
 check missing icon_button[text="\uE5CD"]
 check count icon_button[text="\uE314"] 2
 click icon_button[text="\uE314"]:nth(0)
-wait settle
 check exists label[text="00-04"]
 check count label[text="00-04"] 7
-check missing "Day / Night"
+check missing label[text="\uE90F\uF159"]
 check exists icon_button[text="\uE5CD"]
 tap 90 170
-wait settle
-check exists label[text="Day / Night"]
+check exists label[text="\uE90F\uF159"]
 click icon_button[text="\uEF4A"]
-wait settle
 
 # Day view: left column with twelve two-hour panels, right column with details.
 # Choosing Day view from the menu while already there just closes the menu.
 click icon_button[text="\uE5D4"]
-wait settle
 check exists "Day view"
 click "Day view"
-wait settle
-check exists label[text="Day / Night"]
-check exists label[text="Day 06-18"]
-check exists label[text="Night 18-06"]
+check exists label[text="\uE90F\uF159"]
+check exists label[text="06-18"]
+check exists label[text="18-06"]
+check exists label[text="\uE90F"]
+check exists label[text="\uF159"]
 check missing label[text="Mon"]
 check missing label[text="00-04"]
 check count label[text="00-02"] 1
@@ -95,252 +107,662 @@ check count label[text="20-22"] 1
 check count label[text="22-24"] 1
 check exists label[text*="Scheduled ("]
 check exists label[text*="Notes ("]
-check exists "Details"
+check exists label[text="\uE9B9"]
 check exists "+ Add"
 check exists textarea
 
 # Quick add sits at the top and submits with the plus-only button; a note lands
 # in the separate Notes section.
 settext textarea:nth(0) "note: Test idea"
-wait settle
 click "+"
-wait settle
 check exists label[text="Test idea"]
 check exists label[text="No note text"]
 
 # Quick add a timed event with a colour token.
 settext textarea:nth(0) "Dentist 8am !teal"
-wait settle
 click "+"
-wait settle
 check exists label[text="Dentist"]
 check exists label[text="08:00  Event"]
 
 # Edit the note in place: title + note text, then Save.
 click 'obj[text="Test idea"][clickable]:any'
-wait settle
 check exists "Edit item"
 check text textarea:nth(0) "Test idea"
 check exists label[text="Note text"]
+check missing label[text="Reminder"]
 check exists "Delete"
 settext textarea:nth(0) "Renamed idea"
 settext textarea:nth(1) "Body line"
-wait settle
 click "Save"
-wait settle
 check missing "Edit item"
 check missing label[text="Test idea"]
 check exists label[text="Renamed idea"]:any
 check exists label[text="Body line"]:any
 
-# Edit the event: switch type to Task, mark completed and step the time.
+# Edit the event: switch type to Todo, mark completed and step the time.
 # The row selector skips the non-clickable timeline chip with the same title.
 click 'obj[text="Dentist"][clickable]'
-wait settle
 check exists "Edit item"
 check text textarea:nth(0) "Dentist"
 check exists label[text="08:00"]
+check exists label[text="Reminder"]
+check checked obj[text="Off"]
 check missing label[text="Status"]
-click "Task"
-wait settle
-check checked obj[text="Task"]
+click "Todo"
+check checked obj[text="Todo"]
 check exists label[text="Status"]
+check missing label[text="Reminder"]
 check text textarea:nth(0) "Dentist"
 click "Completed"
-wait settle
 check checked obj[text="Completed"]
 click "+"
-wait settle
 check exists label[text="08:30"]
 click "Save"
-wait settle
 check missing "Edit item"
-check exists label[text="08:30  Task  Done"]
+check exists label[text="08:30  Todo  Done"]
 
-# Reopen and Delete the task.
+# Reopen and Delete the todo.
 click 'obj[text="Dentist"][clickable]'
-wait settle
 check exists "Edit item"
 click "Delete"
-wait settle
 check missing label[text="Dentist"]:any
-check missing label[text="08:30  Task  Done"]
+check missing label[text="08:30  Todo  Done"]
 
 # Delete the note as well.
 click 'obj[text="Renamed idea"][clickable]:any'
-wait settle
 click "Delete"
-wait settle
 check missing label[text="Renamed idea"]:any
 check missing label[text="Body line"]:any
 
 # New item: Cancel discards the draft.
 click "+ Add"
-wait settle
 check exists "New item"
 check missing "Delete"
 settext textarea:nth(0) "Should not save"
-wait settle
 click "Cancel"
-wait settle
 check missing "Should not save"
-check exists "Details"
+check exists label[text="\uE9B9"]
 
 # Persistence: a quick-added note survives closing and reopening the app.
 settext textarea:nth(0) "note: Persist check"
-wait settle
 click "+"
-wait settle
 check exists label[text="Persist check"]:any
 stop com.loelin.roseplanner
 wait stopped com.loelin.roseplanner
 start com.loelin.roseplanner
 wait app com.loelin.roseplanner
 tap 640 40
-wait settle
 # The app reopens on today in Month view; return to Day view.
 click icon_button[text="\uE5D4"]
-wait settle
 click "Day view"
-wait settle
 check exists label[text="Persist check"]:any
 check exists label[text*="Notes ("]
 
 # Deleting it is persisted as well.
 click 'obj[text="Persist check"][clickable]:any'
-wait settle
 check exists "Edit item"
 click "Delete"
-wait settle
-check missing label[text="Persist check"]:any
+check missing label[text="Persist check"]
 stop com.loelin.roseplanner
 wait stopped com.loelin.roseplanner
 start com.loelin.roseplanner
 wait app com.loelin.roseplanner
 tap 640 40
-wait settle
 click icon_button[text="\uE5D4"]
-wait settle
 click "Day view"
-wait settle
-check missing label[text="Persist check"]:any
+check missing label[text="Persist check"]
 
 # Leave a note for the calendar visibility checks below, so this flow also
 # works on the empty planner a fresh install starts with.
 settext textarea:nth(0) "note: Visibility check"
-wait settle
 click "+"
-wait settle
-check exists label[text="Visibility check"]:any
+check exists label[text="Visibility check"]
 
 # Back to Month view through the same overflow menu.
 click icon_button[text="\uE5D4"]
-wait settle
 check exists "Month view"
 check exists "Week view"
 check exists "Day view"
 click "Month view"
-wait settle
 check missing label[text="00-02"]
-check missing "Day / Night"
+check missing label[text="\uE90F\uF159"]
 check exists label[text="Mon"]
-check exists label[text="Visibility check"]:any
+check exists label[text="Visibility check"]
 
-# Calendars panel: hiding Personal removes its items from every view.
+# Calendars panel: hiding Personal removes its items from every view. The
+# panel uses glyphs instead of words for its heading and action buttons.
 click icon_button[text="\uE5D4"]
-wait settle
-check exists "Calendars"
+check missing "Calendars"
+click "Options"
+check exists label[text="Options"]
+check exists label[text="Calendars"]
+check exists label[text="\uEBCC"]
 click "Calendars"
-wait settle
 check exists label[text="Calendars"]
 check exists label[text="Personal"]
 check exists label[text*="Local calendar"]
-check exists "Hide"
+check exists label[text="\uEBCC"]
+check exists label[text="\uE145"]
+check exists label[text="\uF15C"]
+check exists label[text="\uE668"]
+check exists label[text="\uF097"]
+check missing "Hide"
+check missing "Show"
+check missing "+ Account"
+check missing "Sync"
+check missing "+ Add"
+check missing "Delete"
 check missing icon_button[text="\uE5CD"]
-click "Hide"
-wait settle
-check exists "Show"
+click 'obj[clickable][text="\uE668"]:nth(0)'
+check exists label[text="\uE5CD"]
+check missing label[text="\uE668"]
 check exists label[text*="hidden"]
 # The close button is only on Month/Week; on Calendars it is a back arrow that
 # returns to the last board view.
 click icon_button[text="\uE314"]:nth(0)
-wait settle
 check exists label[text="Mon"]
-check missing label[text="Visibility check"]:any
+check missing label[text="Visibility check"]
 check exists icon_button[text="\uE5CD"]
 
 # Showing it again brings the items back.
 click icon_button[text="\uE5D4"]
-wait settle
+click "Options"
 click "Calendars"
-wait settle
-click "Show"
-wait settle
-check exists "Hide"
+click "\uE5CD"
+check count label[text="\uE668"] 1
+check missing label[text="\uE5CD"]
 click icon_button[text="\uE5D4"]
-wait settle
 click "Month view"
-wait settle
-check exists label[text="Visibility check"]:any
+check exists label[text="Visibility check"]
 
-# Add a local calendar, hide and show it, then delete it again (it is empty).
+# Add a local calendar, rename and recolour it through the pencil editor, hide
+# and show it, then delete it again (it is empty).
 click icon_button[text="\uE5D4"]
-wait settle
+click "Options"
 click "Calendars"
-wait settle
-click "+ Add"
-wait settle
+click "\uE145"
 check exists label[text="Calendar 2"]
-check exists "Delete"
-check count label[text="Hide"] 2
-click 'obj[text="Hide"]:nth(1)'
-wait settle
-check exists "Show"
-check count label[text="Hide"] 1
-click "Show"
-wait settle
-check count label[text="Hide"] 2
-click "Delete"
-wait settle
+check count label[text="\uE668"] 2
+check count label[text="\uF097"] 2
+check count label[text="\uE92E"] 1
+click 'obj[clickable][text="\uF097"]:nth(1)'
+check exists textarea
+check text textarea:nth(0) "Calendar 2"
+check exists label[text="\uF097"]
+check exists label[text="\uE40A"]
+check exists "\uE668"
+check exists "\uE5CD"
+settext textarea:nth(0) "Projects"
+# Pick palette colour 6 (the swatches sit in one row inside the editor box).
+tap 452 297
+check exists textarea
+check text textarea:nth(0) "Projects"
+click "\uE668"
+check exists label[text="Projects"]
 check missing label[text="Calendar 2"]:any
-check count label[text="Hide"] 1
-check missing "Delete":any
+check count label[text="\uE668"] 2
+check count label[text="\uF097"] 2
+click 'obj[clickable][text="\uE668"]:nth(1)'
+check count label[text="\uE668"] 1
+check count label[text="\uE5CD"] 1
+click "\uE5CD"
+check count label[text="\uE668"] 2
+check count label[text="\uE92E"] 1
+click "\uE92E"
+check missing label[text="Projects"]:any
+check missing label[text="Calendar 2"]:any
+check count label[text="\uE668"] 1
+check count label[text="\uF097"] 1
+check missing "\uE92E":any
 click icon_button[text="\uE5D4"]
-wait settle
 click "Month view"
-wait settle
 check missing label[text="00-02"]
 check exists label[text="Mon"]
 
 # Tapping a day cell in Month view switches straight to Day view for that date,
 # and the toolbar's back arrow returns to Month view (the app stays open).
 tap 90 170
-wait settle
-check exists label[text="Day / Night"]
+check exists label[text="\uE90F\uF159"]
 check exists label[text="00-02"]
-check exists "Details"
+check exists label[text="\uE9B9"]
 check missing label[text="Mon"]
 check missing icon_button[text="\uE5CD"]
 check count icon_button[text="\uE314"] 2
 click icon_button[text="\uE314"]:nth(0)
-wait settle
 check exists label[text="Mon"]
 check missing label[text="00-02"]
-check missing "Day / Night"
+check missing label[text="\uE90F\uF159"]
 check exists icon_button[text="\uE5CD"]
 
-# Delete the visibility-check note so the database is left clean.
+# Delete the visibility-check note so the database is left clean. The final
+# tap-to-day check left another date selected, so return to today first.
+click icon_button[text="\uEF4A"]
+check exists label[text="Mon"]
 click icon_button[text="\uE5D4"]
-wait settle
 click "Day view"
-wait settle
-check exists label[text="Visibility check"]:any
-click 'obj[text="Visibility check"][clickable]:any'
-wait settle
+check exists label[text="Visibility check"]
+click 'obj[text="Visibility check"][clickable]'
 click "Delete"
-wait settle
-check missing label[text="Visibility check"]:any
+check missing label[text="Visibility check"]
 click icon_button[text="\uE314"]:nth(0)
-wait settle
 check exists label[text="Mon"]
 check missing label[text="00-02"]
+
+# CalDAV account setup opens with an empty server URL; Cancel returns to the
+# calendars list without changing anything.
+click icon_button[text="\uE5D4"]
+click "Options"
+click "Calendars"
+click "\uF15C"
+check exists label[text="CalDAV account"]
+check exists label[text="Server URL"]
+check exists label[text="Username"]
+check exists label[text="Password"]
+check exists "Connect"
+check exists "Cancel"
+# No server host is baked into the app: the URL field starts empty.
+check text textarea:nth(0) ""
+click "Cancel"
+check exists label[text="Calendars"]
+check missing label[text="CalDAV account"]
+check exists label[text="\uF15C"]
+click icon_button[text="\uE314"]:nth(0)
+check exists label[text="Mon"]
+check missing label[text="00-02"]
+
+# Month-view toolbar shortcut (plus glyph) opens the quick-add dialog for the
+# selected day; its note appears on the Month board and is cleaned up in Day view.
+check exists icon_button[text="\uE145"]
+click icon_button[text="\uE145"]
+check exists label[text="Quick add"]
+check exists "Cancel"
+check text textarea:nth(0) ""
+settext textarea:nth(0) "note: Shortcut note"
+click "Add"
+check exists label[text="Shortcut note"]
+check missing label[text="Quick add"]
+click icon_button[text="\uE5D4"]
+click "Day view"
+check exists label[text="Shortcut note"]
+click 'obj[text="Shortcut note"][clickable]'
+check exists "Edit item"
+click "Delete"
+check missing label[text="Shortcut note"]
+click icon_button[text="\uE314"]:nth(0)
+check exists label[text="Mon"]
+check missing label[text="00-02"]
+
+# Holding a day cell opens the quick-add dialog for that date without leaving
+# Month view; Cancel closes it and keeps the board open.
+longpress 'obj[text="1"][clickable]:nth(0)'
+check exists label[text="Quick add"]
+check exists "Cancel"
+click "Cancel"
+check missing label[text="Quick add"]
+check exists label[text="Mon"]
+
+# Options view: customize the Day/Night window in one-hour steps, verify the
+# Day view legend follows, then restore the 06:00-18:00 defaults and return to
+# Month view.
+click icon_button[text="\uE5D4"]
+check exists "Options"
+click "Options"
+check exists label[text="Options"]
+check exists label[text="Calendars"]
+check exists label[text="\uEBCC"]
+check exists label[text="Day starts"]
+check exists label[text="Day ends"]
+check exists label[text="06:00"]
+check exists label[text="18:00"]
+check exists label[text="06-18"]
+check exists label[text="18-06"]
+check missing icon_button[text="\uE5CD"]
+click 'obj[clickable][text="+"]:nth(0)'
+check exists label[text="07:00"]
+check exists label[text="07-18"]
+check exists label[text="18-07"]
+check missing label[text="06-18"]
+click 'obj[clickable][text="+"]:nth(1)'
+check exists label[text="19:00"]
+check exists label[text="07-19"]
+check exists label[text="19-07"]
+check missing label[text="18-07"]
+# Back arrow returns to the last board (Month); Day view now uses 07-19/19-07.
+click icon_button[text="\uE314"]:nth(0)
+check exists label[text="Mon"]
+click icon_button[text="\uE5D4"]
+click "Day view"
+check exists label[text="07-19"]
+check exists label[text="19-07"]
+check missing label[text="06-18"]
+check missing label[text="18-06"]
+# Restore the defaults so the option keys stay at startup values.
+click icon_button[text="\uE5D4"]
+click "Options"
+check exists label[text="07:00"]
+check exists label[text="19:00"]
+click 'obj[clickable][text="-"]:nth(0)'
+click 'obj[clickable][text="-"]:nth(1)'
+check exists label[text="06:00"]
+check exists label[text="18:00"]
+check exists label[text="06-18"]
+check exists label[text="18-06"]
+click icon_button[text="\uE314"]:nth(0)
+check exists label[text="Mon"]
+check missing label[text="07-19"]
+
+# Slash quick actions in the quick-add dialog: /options opens the Options view,
+# /week switches to Week view, and /sync opens Calendars and reports that there
+# are no remote calendars on this clean test account.
+click icon_button[text="\uE145"]
+check exists label[text="Quick add"]
+check exists label[text*="/event /todo /note"]
+settext textarea:nth(0) "/options"
+click "Add"
+check missing label[text="Quick add"]
+check exists label[text="Options"]
+check exists label[text="Day starts"]
+click icon_button[text="\uE314"]:nth(0)
+check exists label[text="Mon"]
+
+click icon_button[text="\uE145"]
+settext textarea:nth(0) "/week"
+click "Add"
+check missing label[text="Quick add"]
+check count label[text="00-04"] 7
+check exists icon_button[text="\uE5CD"]
+click icon_button[text="\uE5D4"]
+click "Month view"
+check exists label[text="Mon"]
+
+click icon_button[text="\uE145"]
+settext textarea:nth(0) "/sync"
+click "Add"
+check missing label[text="Quick add"]
+check exists label[text="Calendars"]
+check exists label[text="No CalDAV calendars to sync"]
+click icon_button[text="\uE314"]:nth(0)
+check exists label[text="Mon"]
+
+# /todo in the Day view quick-add field adds an untimed Todo, and the editor
+# shows the renamed type chip.
+click icon_button[text="\uE5D4"]
+click "Day view"
+settext textarea:nth(0) "/todo Pay rent"
+click "+"
+check exists label[text="Pay rent"]
+check exists label[text="Anytime  Todo"]
+click 'obj[text="Pay rent"][clickable]'
+check exists "Edit item"
+check checked obj[text="Todo"]
+click "Delete"
+check missing label[text="Pay rent"]
+click icon_button[text="\uE314"]:nth(0)
+check exists label[text="Mon"]
+
+# Event reminders: the editor offers Off / At start / lead times for timed
+# events, keeps the typed title while a reminder is picked, hides the row for
+# Todos, clears it when the type changes and persists the choice across restarts.
+click icon_button[text="\uE5D4"]
+click "Day view"
+settext textarea:nth(0) "Reminder check 10am today"
+click "+"
+check exists label[text="Reminder check"]
+click 'obj[text="Reminder check"][clickable]'
+check exists "Edit item"
+check exists label[text="Reminder"]
+check exists label[text="Off"]
+check exists label[text="At start"]
+check exists label[text="5 min"]
+check exists label[text="15 min"]
+check exists label[text="30 min"]
+check exists label[text="1 hr"]
+check exists label[text="1 day"]
+check checked obj[text="Off"]
+click "15 min"
+check checked obj[text="15 min"]
+check text textarea:nth(0) "Reminder check"
+click "Save"
+check missing "Edit item"
+check exists label[text="10:00  Event  \u00B7  15 min before"]
+
+# The reminder is part of planner.db and survives closing and reopening the app.
+stop com.loelin.roseplanner
+wait stopped com.loelin.roseplanner
+start com.loelin.roseplanner
+wait app com.loelin.roseplanner
+tap 640 40
+click icon_button[text="\uE5D4"]
+click "Day view"
+check exists label[text="10:00  Event  \u00B7  15 min before"]
+click 'obj[text="Reminder check"][clickable]'
+check checked obj[text="15 min"]
+
+# Switching to Todo drops the reminder; back as an Event picks a new one.
+click "Todo"
+check checked obj[text="Todo"]
+check missing label[text="Reminder"]
+click "Event"
+check exists label[text="Reminder"]
+check checked obj[text="Off"]
+click "At start"
+check checked obj[text="At start"]
+click "Save"
+check exists label[text="10:00  Event  \u00B7  At start"]
+click 'obj[text="Reminder check"][clickable]'
+check checked obj[text="At start"]
+click "Delete"
+check missing label[text="Reminder check"]
+click icon_button[text="\uE314"]:nth(0)
+check exists label[text="Mon"]
+
+# New items can pick any visible calendar (including a CalDAV calendar) in the
+# Day editor; existing items show their calendar. Add a second local calendar
+# for this check, save the item into it, then clean both up.
+click icon_button[text="\uE5D4"]
+click "Options"
+click "Calendars"
+click "\uE145"
+check exists label[text="Calendar 2"]
+click icon_button[text="\uE314"]:nth(0)
+check exists label[text="Mon"]
+click icon_button[text="\uE5D4"]
+click "Day view"
+click "+ Add"
+check exists "New item"
+settext textarea:nth(0) "Picker test"
+check exists label[text="Calendar"]
+check exists label[text="Personal"]
+# Calendar arrows sit at x 617..659 (previous) and 1051..1093 (next), y 265.
+tap 1072 265
+check exists label[text="Calendar 2"]
+tap 638 265
+check exists label[text="Personal"]
+tap 1072 265
+check exists label[text="Calendar 2"]
+click "Save"
+check exists label[text="Picker test"]
+click 'obj[text="Picker test"][clickable]'
+check exists label[text="Calendar 2"]
+click "Delete"
+check missing label[text="Picker test"]
+click icon_button[text="\uE314"]:nth(0)
+check exists label[text="Mon"]
+click icon_button[text="\uE5D4"]
+click "Options"
+click "Calendars"
+click "\uE92E"
+check missing label[text="Calendar 2"]:any
+click icon_button[text="\uE314"]:nth(0)
+check exists label[text="Mon"]
+
+# Default view option: Monthly is the default, Weekly makes the app open on
+# Week view after a restart, and switching back restores Monthly as default.
+# System-bar refresh button mirrors the Calendar app's sync main action. On
+# the clean test account it opens Calendars with the no-remote-calendars status.
+check exists icon_button[text="\uE5D5"]
+click icon_button[text="\uE5D5"]
+check exists label[text="Calendars"]
+check exists label[text="No CalDAV calendars to sync"]
+click icon_button[text="\uE314"]:nth(0)
+check exists label[text="Mon"]
+
+click icon_button[text="\uE5D4"]
+click "Options"
+check exists label[text="Default view"]
+check checked obj[text="Monthly"]
+click "Weekly"
+check checked obj[text="Weekly"]
+stop com.loelin.roseplanner
+wait stopped com.loelin.roseplanner
+start com.loelin.roseplanner
+wait app com.loelin.roseplanner
+tap 640 40
+check count label[text="00-04"] 7
+check missing label[text="Mon"]
+click icon_button[text="\uE5D4"]
+click "Options"
+check checked obj[text="Weekly"]
+click "Monthly"
+check checked obj[text="Monthly"]
+# Back returns to the board we came from (Week, the launch default).
+click icon_button[text="\uE314"]:nth(0)
+check count label[text="00-04"] 7
+check missing label[text="Mon"]
+
+# Swipe left/right on the Week board moves to the next/previous week and back.
+# An item on today proves the board changed: next week no longer shows it.
+click icon_button[text="\uE5D4"]
+click "Day view"
+click "+ Add"
+settext textarea:nth(0) "Swipe check"
+click "Save"
+check exists label[text="Swipe check"]
+click icon_button[text="\uE314"]:nth(0)
+check exists label[text="Swipe check"]
+swipe 1000 400 250 400 300
+wait settle 50
+check missing label[text="Swipe check"]
+swipe 250 400 1000 400 300
+wait settle 50
+check exists label[text="Swipe check"]
+
+# Swipe left twice advances two months (today's item is off the board), and
+# swiping right twice brings the current month back.
+click icon_button[text="\uE5D4"]
+click "Month view"
+check exists label[text="Mon"]
+check exists label[text="Swipe check"]
+swipe 1000 400 250 400 300
+wait settle 50
+swipe 1000 400 250 400 300
+wait settle 50
+check missing label[text="Swipe check"]
+swipe 250 400 1000 400 300
+wait settle 50
+swipe 250 400 1000 400 300
+wait settle 50
+check exists label[text="Swipe check"]
+
+# Clean up the swipe item and return to the Month board.
+click icon_button[text="\uE5D4"]
+click "Day view"
+click 'obj[text="Swipe check"][clickable]'
+click "Delete"
+check missing label[text="Swipe check"]
+click icon_button[text="\uE314"]:nth(0)
+check exists label[text="Mon"]
+
+# Daily summary and Vibration options: the card fits under Default view, the
+# time steps in 30-minute increments, the last selected count chip cannot be
+# turned off, and the enabled summary with Events off survives a restart.
+click icon_button[text="\uE5D4"]
+click "Options"
+check exists label[text="Daily summary"]
+check exists label[text="Notify at"]
+check exists label[text="08:00"]
+check exists label[text="Pending tasks"]
+check exists label[text="Events"]
+check exists label[text="Tasks due"]
+check exists label[text="Vibration"]
+check exists obj[text="Unavailable"],obj[text="Off"],obj[text="On"]
+check unchecked obj[text="Off"]:nth(0)
+click obj[text="Off"]:nth(0)
+check checked obj[text="On"]:nth(0)
+# Summary time stepper sits at x 974..1018 (-) and 1124..1168 (+), y 617.
+tap 1146 617
+check exists label[text="08:30"]
+tap 996 617
+check exists label[text="08:00"]
+click "Events"
+check unchecked obj[text="Events"]
+click "Tasks due"
+check unchecked obj[text="Tasks due"]
+click "Pending tasks"
+check checked obj[text="Pending tasks"]
+click "Events"
+check checked obj[text="Events"]
+click "Tasks due"
+check checked obj[text="Tasks due"]
+tap 1146 617
+check exists label[text="08:30"]
+click "Events"
+check unchecked obj[text="Events"]
+stop com.loelin.roseplanner
+wait stopped com.loelin.roseplanner
+start com.loelin.roseplanner
+wait app com.loelin.roseplanner
+tap 640 40
+click icon_button[text="\uE5D4"]
+click "Options"
+check checked obj[text="On"]:nth(0)
+check exists label[text="08:30"]
+check checked obj[text="Pending tasks"]
+check unchecked obj[text="Events"]
+check checked obj[text="Tasks due"]
+# Restore the defaults: Events on, 08:00, summary Off.
+click "Events"
+check checked obj[text="Events"]
+tap 996 617
+check exists label[text="08:00"]
+click obj[text="On"]:nth(0)
+check unchecked obj[text="Off"]:nth(0)
+click icon_button[text="\uE314"]:nth(0)
+check exists label[text="Mon"]
+
+# Options scrolls down to the board-display cards: Banded columns shades
+# alternate Month/Week columns, and Week view title prefixes the ISO week
+# number with 3-letter months. Both toggle on, apply to Week view, and restore off.
+click icon_button[text="\uE5D4"]
+click "Options"
+check exists label[text="Default view"]
+swipe 20 680 20 200 600
+wait settle 50
+check exists label[text="Banded columns"]
+check exists label[text="Shade alternate columns in Month and Week views"]
+check exists label[text="Week view title"]
+check exists label[text="Show week number and 3-letter month names"]
+check count obj[clickable][text="On"] 0
+# Scrolled-to-bottom toggle buttons are centred at (1108,565) and (1108,663).
+tap 1108 565
+check checked obj[text="On"]
+tap 1108 663
+check count obj[clickable][text="On"] 2
+click icon_button[text="\uE314"]:nth(0)
+check exists label[text="Mon"]
+click icon_button[text="\uE5D4"]
+click "Week view"
+check count label[text="00-04"] 7
+check exists label[text*="Week "]
+click icon_button[text="\uE5D4"]
+click "Options"
+check count obj[clickable][text="On"] 2
+# Restore defaults: Banded columns off, Week view title off.
+tap 1108 565
+tap 1108 663
+check count obj[clickable][text="On"] 0
+click icon_button[text="\uE314"]:nth(0)
+check count label[text="00-04"] 7
+click icon_button[text="\uE5D4"]
+click "Month view"
+check exists label[text="Mon"]

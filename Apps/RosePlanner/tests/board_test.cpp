@@ -2,13 +2,16 @@
 //
 // Run with: tests/run.sh
 
-#include "../main/Source/BoardMath.h"
-#include "../main/Source/ColorMath.h"
-#include "../main/Source/Date.h"
-#include "../main/Source/DemoData.h"
-#include "../main/Source/PlannerData.h"
-#include "../main/Source/PlannerSync.h"
-#include "../main/Source/QuickAdd.h"
+#include "../roseplanner/main/Source/BoardMath.h"
+#include "../roseplanner/main/Source/ColorMath.h"
+#include "../roseplanner/main/Source/Date.h"
+#include "../roseplanner/main/Source/DemoData.h"
+#include "../roseplanner/main/Source/PlannerData.h"
+#include "../roseplanner/main/Source/PlannerSync.h"
+#include "../roseplanner/main/Source/QuickAdd.h"
+#include "../roseplanner/main/Source/PlannerIcs.h"
+#include "../roseplanner/main/Source/PlannerCaldavParsing.h"
+#include "../roseplanner/main/Source/Reminder.h"
 
 #include <algorithm>
 #include <cmath>
@@ -101,6 +104,17 @@ void testDate() {
     CHECK(weekTitle({2026, 12, 28}) == "28 December 2026 - 3 January 2027");
     CHECK(weekTitle({2027, 1, 1}) == "28 December 2026 - 3 January 2027");
     CHECK(weekTitle({2027, 2, 3}) == "1-7 February 2027");
+    CHECK_EQ(isoWeekNumber({2026, 12, 21}), 52);
+    CHECK_EQ(isoWeekNumber({2026, 12, 27}), 52);
+    CHECK_EQ(isoWeekNumber({2026, 12, 28}), 53);
+    CHECK_EQ(isoWeekNumber({2027, 1, 3}), 53);
+    CHECK_EQ(isoWeekNumber({2027, 1, 4}), 1);
+    CHECK_EQ(isoWeekNumber({2027, 2, 3}), 5);
+    CHECK_STR(weekTitleNumbered({2026, 12, 26}), "Week 52: 21-27 Dec 2026");
+    CHECK_STR(weekTitleNumbered({2026, 12, 21}), "Week 52: 21-27 Dec 2026");
+    CHECK_STR(weekTitleNumbered({2026, 12, 28}), "Week 53: 28 Dec 2026 - 3 Jan 2027");
+    CHECK_STR(weekTitleNumbered({2027, 1, 1}), "Week 53: 28 Dec 2026 - 3 Jan 2027");
+    CHECK_STR(weekTitleNumbered({2027, 2, 3}), "Week 5: 1-7 Feb 2027");
 
     // Every month's 42 cells contain the whole month and start on a Monday.
     for (int year = 2025; year <= 2028; ++year) {
@@ -229,6 +243,21 @@ void testDayPanels() {
     }
     CHECK(!board::isDayPanel(-1));
     CHECK(!board::isDayPanel(12));
+
+    // Configurable day windows mark each panel by its midpoint; end is exclusive.
+    CHECK(board::isDayPanel(3, 7 * 60, 21 * 60));   // 06-08, midpoint 07:00
+    CHECK(!board::isDayPanel(2, 7 * 60, 21 * 60));  // 04-06, midpoint 05:00
+    CHECK(board::isDayPanel(9, 7 * 60, 21 * 60));   // 18-20, midpoint 19:00
+    CHECK(!board::isDayPanel(10, 7 * 60, 21 * 60)); // 20-22, midpoint 21:00 (end)
+    for (int panel = 0; panel < board::DAY_PANEL_COUNT; ++panel) {
+        CHECK(board::isDayPanel(panel, 0, 24 * 60));
+        CHECK(!board::isDayPanel(panel, 0, 0));
+    }
+    CHECK(!board::isDayPanel(-1, 0, 24 * 60));
+    CHECK(!board::isDayPanel(12, 0, 24 * 60));
+    CHECK(board::isDayMinutes(23 * 60, 22 * 60, 24 * 60));
+    CHECK(!board::isDayMinutes(24 * 60, 22 * 60, 24 * 60));
+    CHECK(board::isDayMinutes(0, 0, 60));
     for (int minutes = 0; minutes < 24 * 60; minutes += 15) {
         const int panel = board::dayPanelForMinutes(minutes);
         CHECK_EQ(panel, minutes / 120);
@@ -646,6 +675,66 @@ void testQuickAdd() {
     CHECK_EQ(parseQuickAdd("tomorrow 8am", saturday, saturday).item.startMinutes, 8 * 60);
     CHECK(sameDate(parseQuickAdd("tomorrow 8am", saturday, saturday).date, {2026, 12, 27}));
 
+    // Slash quick actions force the kind just like prefixes do.
+    CHECK(parseQuickAdd("/todo pay rent tomorrow", saturday, saturday).item.kind == PlannerItemKind::Task);
+    CHECK_STR(parseQuickAdd("/todo pay rent tomorrow", saturday, saturday).item.title, "Pay rent");
+    CHECK(parseQuickAdd("/todo pay rent tomorrow", saturday, saturday).hasDate);
+    CHECK_EQ(parseQuickAdd("/todo pay rent tomorrow", saturday, saturday).item.startMinutes, -1);
+    CHECK(parseQuickAdd("/task: call bank", saturday, saturday).item.kind == PlannerItemKind::Task);
+    CHECK_STR(parseQuickAdd("/task: call bank", saturday, saturday).item.title, "Call bank");
+    CHECK(parseQuickAdd("/t water plants", saturday, saturday).item.kind == PlannerItemKind::Task);
+    CHECK_STR(parseQuickAdd("/t water plants", saturday, saturday).item.title, "Water plants");
+    CHECK(parseQuickAdd("/note: Party list", saturday, saturday).item.kind == PlannerItemKind::Note);
+    CHECK_STR(parseQuickAdd("/note: Party list", saturday, saturday).item.title, "Party list");
+    CHECK(parseQuickAdd("/n idea", saturday, saturday).item.kind == PlannerItemKind::Note);
+    CHECK(parseQuickAdd("/event Lunch Friday 1pm", saturday, saturday).item.kind == PlannerItemKind::Event);
+    CHECK_EQ(parseQuickAdd("/event Lunch Friday 1pm", saturday, saturday).item.startMinutes, 13 * 60);
+    CHECK_STR(parseQuickAdd("/event Lunch Friday 1pm", saturday, saturday).item.title, "Lunch");
+    CHECK(parseQuickAdd("/e Coffee", saturday, saturday).item.kind == PlannerItemKind::Event);
+    // A bare leading letter is not a prefix.
+    CHECK(parseQuickAdd("t shirt", saturday, saturday).item.kind == PlannerItemKind::Event);
+    CHECK_STR(parseQuickAdd("t shirt", saturday, saturday).item.title, "T shirt");
+
+    // App-level slash quick actions.
+    {
+        auto c = parseQuickCommand("/todo pay rent");
+        CHECK(c.isCommand && c.valid && c.command == QuickCommand::Todo);
+        CHECK_STR(c.argument, "pay rent");
+        c = parseQuickCommand("  /TASK: call bank  ");
+        CHECK(c.isCommand && c.valid && c.command == QuickCommand::Todo);
+        CHECK_STR(c.argument, "call bank");
+        c = parseQuickCommand("/note: idea");
+        CHECK(c.valid && c.command == QuickCommand::Note);
+        CHECK_STR(c.argument, "idea");
+        c = parseQuickCommand("/event Lunch 1pm");
+        CHECK(c.valid && c.command == QuickCommand::Event);
+        CHECK_STR(c.argument, "Lunch 1pm");
+        c = parseQuickCommand("/today");
+        CHECK(c.valid && c.command == QuickCommand::Today && c.argument.empty());
+        c = parseQuickCommand("/month");
+        CHECK(c.valid && c.command == QuickCommand::Month);
+        c = parseQuickCommand("/week");
+        CHECK(c.valid && c.command == QuickCommand::Week);
+        c = parseQuickCommand("/day");
+        CHECK(c.valid && c.command == QuickCommand::Day);
+        c = parseQuickCommand("/calendars");
+        CHECK(c.valid && c.command == QuickCommand::Calendars);
+        c = parseQuickCommand("/cal");
+        CHECK(c.valid && c.command == QuickCommand::Calendars);
+        c = parseQuickCommand("/options");
+        CHECK(c.valid && c.command == QuickCommand::Options);
+        c = parseQuickCommand("/settings");
+        CHECK(c.valid && c.command == QuickCommand::Options);
+        c = parseQuickCommand("/sync");
+        CHECK(c.valid && c.command == QuickCommand::Sync);
+        c = parseQuickCommand("/bogus");
+        CHECK(c.isCommand && !c.valid && c.command == QuickCommand::None);
+        c = parseQuickCommand("/");
+        CHECK(c.isCommand && !c.valid);
+        c = parseQuickCommand("todo: pay rent");
+        CHECK(!c.isCommand && !c.valid);
+    }
+
     // Task verb with a time keeps the time and stays a Task.
     {
         const auto r = parseQuickAdd("Buy milk tomorrow at 6pm", saturday, saturday);
@@ -700,8 +789,8 @@ void testStorage() {
     CHECK_STR(plannerKindName(PlannerItemKind::Task), "task");
     CHECK_STR(plannerKindName(PlannerItemKind::Note), "note");
 
-    // Version 2 round trip: accounts, calendars, sync metadata, tombstones,
-    // awkward text and an unknown header line.
+    // Version 3 round trip: accounts, calendars, sync metadata, reminders,
+    // tombstones, awkward text and an unknown header line.
     PlannerDb db;
     db.seeded = true;
     db.nextId = 42;
@@ -728,6 +817,7 @@ void testStorage() {
     event.syncedModified = 150;
     event.remoteModified = 190;
     event.dirty = true;
+    event.reminderMinutes = 15;
 
     PlannerItem task = makeStoredItem(PlannerItemKind::Task, "Pay rent", -1, 2, true, 8, 1);
     PlannerItem note = makeStoredItem(PlannerItemKind::Note, "Party checklist", -1, 0, false, 9, 4);
@@ -740,19 +830,21 @@ void testStorage() {
     db.tombstones.push_back({20261228, 2, "gone-uid", "\"etag-gone\""});
 
     const std::string text = serializePlannerDb(db);
-    CHECK(text.rfind("version: 2\nseeded: 1\nnext_id: 42\nnext_account_id: 2\nnext_calendar_id: 5\nfuture_key: keep me\n", 0) == 0);
+    CHECK(text.rfind("version: 3\nseeded: 1\nnext_id: 42\nnext_account_id: 2\nnext_calendar_id: 5\nfuture_key: keep me\n", 0) == 0);
     CHECK(text.find("account: 1|Home|https://dav.example.com/|sam\n") != std::string::npos);
     CHECK(text.find("calendar: 2|1|Family|3|1|1|https://dav.example.com/cal/family/|tok\\pen|\"ctag-1\"|1700000000\n") != std::string::npos);
     CHECK(text.find("calendar: 4|1|Work|6|0|0|https://dav.example.com/cal/work/|||0\n") != std::string::npos);
     CHECK(text.find("item: 2026-12-26|7|event|5|0|780|100|200|2|") != std::string::npos);
+    CHECK(text.find("|Lunch \\p with \\\\ Sam\\nsecond line|Line one\\r\\nLine two with \\p pipe and \\\\ backslash\\n\\nLast line|15\n") != std::string::npos);
     CHECK(text.find("item: 2026-12-27|9|note|0|0|-1|109|209|4|note-9|e9|0|0|0|") != std::string::npos);
+    CHECK(text.find("|Party checklist|Ice, candles\\nPlaylist|-1\n") != std::string::npos);
     CHECK(text.find("deleted: 2026-12-28|2|gone-uid|\"etag-gone\"\n") != std::string::npos);
     // Every record stays on one line: 5 header + 1 extra + 1 account + 3 calendars + 3 items + 1 tombstone.
     CHECK_EQ(static_cast<int>(std::count(text.begin(), text.end(), '\n')), 14);
 
     PlannerDb parsed;
     CHECK(parsePlannerDb(text, parsed));
-    CHECK_EQ(parsed.version, 2u);
+    CHECK_EQ(parsed.version, 3u);
     CHECK(parsed.seeded);
     CHECK_EQ(parsed.nextId, 42u);
     CHECK_EQ(parsed.nextAccountId, 2u);
@@ -800,12 +892,14 @@ void testStorage() {
     CHECK_EQ(day[0].syncedModified, 150u);
     CHECK_EQ(day[0].remoteModified, 190u);
     CHECK(day[0].dirty);
+    CHECK_EQ(day[0].reminderMinutes, 15);
     CHECK(day[1].kind == PlannerItemKind::Task);
     CHECK_STR(day[1].title, "Pay rent");
     CHECK(day[1].done);
     CHECK_EQ(day[1].calendarId, 1u);
     CHECK(day[1].notes.empty());
     CHECK(!day[1].dirty);
+    CHECK_EQ(day[1].reminderMinutes, -1);
 
     const auto& nextDay = parsed.items[20261227];
     CHECK_EQ(nextDay.size(), 1u);
@@ -814,6 +908,7 @@ void testStorage() {
     CHECK_EQ(nextDay[0].calendarId, 4u);
     CHECK_STR(nextDay[0].uid, "note-9");
     CHECK_STR(nextDay[0].etag, "e9");
+    CHECK_EQ(nextDay[0].reminderMinutes, -1);
 
     CHECK_EQ(parsed.tombstones.size(), 1u);
     CHECK_EQ(parsed.tombstones[0].dateKey, 20261228);
@@ -832,7 +927,7 @@ void testStorage() {
     PlannerDb emptyParsed;
     CHECK(parsePlannerDb(serializePlannerDb(empty), emptyParsed));
     CHECK(!emptyParsed.seeded);
-    CHECK_EQ(emptyParsed.version, 2u);
+    CHECK_EQ(emptyParsed.version, 3u);
     CHECK_EQ(emptyParsed.calendars.size(), 1u);
     CHECK_STR(emptyParsed.calendars[0].name, "Personal");
     CHECK(emptyParsed.calendars[0].visible);
@@ -843,7 +938,7 @@ void testStorage() {
     CHECK_STR(serializePlannerDb(emptyParsed), serializePlannerDb(emptyParsed));
 
     // Version 1 migration: items land in Personal with empty sync metadata and
-    // the next save writes version 2.
+    // no reminder; the next save writes version 3.
     {
         const std::string v1 =
             "version: 1\n"
@@ -875,15 +970,53 @@ void testStorage() {
         CHECK_STR(migrated.items[20261226][1].notes, "Ice\nCandles");
 
         const std::string upgraded = serializePlannerDb(migrated);
-        CHECK(upgraded.rfind("version: 2\n", 0) == 0);
+        CHECK(upgraded.rfind("version: 3\n", 0) == 0);
         CHECK(upgraded.find("calendar: 1|0|Personal|0|1|0||||0\n") != std::string::npos);
-        CHECK(upgraded.find("item: 2026-12-26|1|event|5|0|510|100|200|1|||0|0|0|Market run|Berries, bread\n") != std::string::npos);
+        CHECK(upgraded.find("item: 2026-12-26|1|event|5|0|510|100|200|1|||0|0|0|Market run|Berries, bread|-1\n") != std::string::npos);
         PlannerDb reloaded;
         CHECK(parsePlannerDb(upgraded, reloaded));
-        CHECK_EQ(reloaded.version, 2u);
+        CHECK_EQ(reloaded.version, 3u);
+        CHECK_EQ(reloaded.items[20261226][0].reminderMinutes, -1);
         CHECK_EQ(reloaded.items[20261226].size(), 2u);
         CHECK_EQ(reloaded.items[20261226][0].calendarId, 1u);
         CHECK_STR(serializePlannerDb(reloaded), upgraded);
+    }
+
+    // Version 2 migration: items keep their fields and start without reminders;
+    // the next save writes version 3 with the appended reminder field.
+    {
+        const std::string v2 =
+            "version: 2\n"
+            "seeded: 1\n"
+            "next_id: 2\n"
+            "item: 2026-12-26|1|event|5|0|510|100|200|1|||0|0|0|Legacy event|Old notes\n";
+        PlannerDb migrated;
+        CHECK(parsePlannerDb(v2, migrated));
+        CHECK_EQ(migrated.version, 2u);
+        CHECK_EQ(migrated.items[20261226].size(), 1u);
+        CHECK_EQ(migrated.items[20261226][0].reminderMinutes, -1);
+        const std::string upgraded = serializePlannerDb(migrated);
+        CHECK(upgraded.rfind("version: 3\n", 0) == 0);
+        CHECK(upgraded.find("item: 2026-12-26|1|event|5|0|510|100|200|1|||0|0|0|Legacy event|Old notes|-1\n") != std::string::npos);
+    }
+
+    // Version 3 reminder validation: out-of-range and non-event/untimed values
+    // fall back to no reminder.
+    {
+        const std::string v3 =
+            "version: 3\n"
+            "seeded: 1\n"
+            "next_id: 4\n"
+            "item: 2026-12-26|1|event|0|0|540|0|0|1|x||0|0|0|Bad reminder|n|99999\n"
+            "item: 2026-12-26|2|event|0|0|-1|0|0|1|x||0|0|0|Untimed reminder|n|15\n"
+            "item: 2026-12-26|3|task|0|0|540|0|0|1|x||0|0|0|Todo reminder|n|15\n";
+        PlannerDb loaded;
+        CHECK(parsePlannerDb(v3, loaded));
+        CHECK_EQ(loaded.version, 3u);
+        CHECK_EQ(loaded.items[20261226].size(), 3u);
+        CHECK_EQ(loaded.items[20261226][0].reminderMinutes, -1);
+        CHECK_EQ(loaded.items[20261226][1].reminderMinutes, -1);
+        CHECK_EQ(loaded.items[20261226][2].reminderMinutes, -1);
     }
 
     // Files without a supported version header are rejected.
@@ -891,7 +1024,12 @@ void testStorage() {
     CHECK(!parsePlannerDb("", junk));
     CHECK(!parsePlannerDb("hello world\n", junk));
     CHECK(!parsePlannerDb("seeded: 1\nnext_id: 3\n", junk));
-    CHECK(!parsePlannerDb("version: 3\nseeded: 1\n", junk));
+    CHECK(!parsePlannerDb("version: 4\nseeded: 1\n", junk));
+    {
+        PlannerDb missingReminder;
+        CHECK(parsePlannerDb("version: 3\nseeded: 1\nitem: 2026-12-26|1|event|0|0|0|0|0|1|x||0|0|0|Missing reminder field|x\n", missingReminder));
+        CHECK(missingReminder.items.empty()); // v3 records need the reminder field; malformed lines are skipped
+    }
     CHECK(!parsePlannerDb("version: 0\nseeded: 1\n", junk));
     CHECK(!parsePlannerDb("version: x\n", junk));
     CHECK(!parsePlannerDb("seeded: 1\nversion: 2\n", junk));
@@ -919,6 +1057,7 @@ void testStorage() {
             "deleted: 2026-12-26|1||no uid ignored\r\n";
         PlannerDb loaded;
         CHECK(parsePlannerDb(data, loaded));
+        CHECK_EQ(loaded.version, 2u);
         CHECK(loaded.seeded);
         CHECK_EQ(loaded.items.size(), 2u);
         CHECK_EQ(loaded.calendars.size(), 1u); // default Personal added, bad calendar line skipped
@@ -929,6 +1068,7 @@ void testStorage() {
         const auto& firstDay = loaded.items[20261226];
         CHECK_EQ(firstDay.size(), 3u);
         CHECK_STR(firstDay[0].title, "Kept title");
+        CHECK_EQ(firstDay[0].reminderMinutes, -1);
         CHECK_EQ(firstDay[0].color, 0); // 9 is out of the palette range -> 0
         CHECK_EQ(firstDay[0].startMinutes, -1); // 4000 is not a valid minute of day
         CHECK_EQ(firstDay[0].id, 5u);
@@ -1541,6 +1681,454 @@ void testSyncPlanner() {
     }
 }
 
+void testReminders() {
+    // Presets, labels, summaries and message wording.
+    CHECK_EQ(REMINDER_PRESET_COUNT, 7);
+    CHECK_EQ(REMINDER_PRESETS[0], REMINDER_NONE);
+    CHECK_EQ(REMINDER_PRESETS[1], 0);
+    CHECK_EQ(REMINDER_PRESETS[2], 5);
+    CHECK_EQ(REMINDER_PRESETS[3], 15);
+    CHECK_EQ(REMINDER_PRESETS[4], 30);
+    CHECK_EQ(REMINDER_PRESETS[5], 60);
+    CHECK_EQ(REMINDER_PRESETS[6], 1440);
+    CHECK(reminderValid(REMINDER_NONE));
+    CHECK(reminderValid(0));
+    CHECK(reminderValid(REMINDER_MAX_MINUTES));
+    CHECK(!reminderValid(-2));
+    CHECK(!reminderValid(REMINDER_MAX_MINUTES + 1));
+    CHECK_STR(reminderPresetLabel(REMINDER_NONE), "Off");
+    CHECK_STR(reminderPresetLabel(0), "At start");
+    CHECK_STR(reminderPresetLabel(15), "15 min");
+    CHECK_STR(reminderPresetLabel(60), "1 hr");
+    CHECK_STR(reminderPresetLabel(1440), "1 day");
+    CHECK_STR(reminderSummary(REMINDER_NONE), "");
+    CHECK_STR(reminderSummary(0), "At start");
+    CHECK_STR(reminderSummary(15), "15 min before");
+    CHECK_STR(reminderSummary(60), "1 hr before");
+    CHECK_STR(reminderSummary(120), "2 hrs before");
+    CHECK_STR(reminderSummary(1440), "1 day before");
+    CHECK_STR(reminderMessage("Dentist", 15, 9 * 60), "Dentist starts in 15 min (09:00)");
+    CHECK_STR(reminderMessage("Dentist", 0, 9 * 60), "Dentist starts now (09:00)");
+    CHECK_STR(reminderMessage("Dentist", -2, 9 * 60), "Dentist starts now (09:00)");
+    CHECK_STR(reminderMessage("Standup", 60, 10 * 60), "Standup starts in 1 hour (10:00)");
+    CHECK_STR(reminderMessage("Standup", 75, 10 * 60), "Standup starts in 1 hour 15 mins (10:00)");
+    CHECK_STR(reminderMessage("Trip", 1440, 9 * 60), "Trip starts in 1 day (09:00)");
+    CHECK_STR(reminderMessage("Trip", 2880, 9 * 60), "Trip starts in 2 days (09:00)");
+    CHECK_STR(reminderKey(20261226, 7, 540, 15), "20261226|7|540|15");
+
+    CHECK_EQ(daysBetween({2026, 12, 26}, {2026, 12, 26}), 0);
+    CHECK_EQ(daysBetween({2026, 12, 26}, {2026, 12, 27}), 1);
+    CHECK_EQ(daysBetween({2026, 12, 31}, {2027, 1, 1}), 1);
+    CHECK_EQ(daysBetween({2026, 12, 27}, {2026, 12, 26}), -1);
+    CHECK_EQ(daysBetween({2028, 2, 28}, {2028, 3, 1}), 2);
+
+    // Lead time before the event, with a five-minute catch-up window.
+    PlannerItem event;
+    event.kind = PlannerItemKind::Event;
+    event.title = "Dentist";
+    event.startMinutes = 10 * 60;
+    event.reminderMinutes = 15;
+    int until = -1;
+    CHECK(!reminderTriggered(event, 20261226, {2026, 12, 26}, 9 * 60 + 44, &until));
+    CHECK(reminderTriggered(event, 20261226, {2026, 12, 26}, 9 * 60 + 45, &until));
+    CHECK_EQ(until, 15);
+    CHECK(reminderTriggered(event, 20261226, {2026, 12, 26}, 9 * 60 + 49, &until));
+    CHECK_EQ(until, 11);
+    CHECK(!reminderTriggered(event, 20261226, {2026, 12, 26}, 9 * 60 + 50, &until));
+
+    // At event start.
+    event.reminderMinutes = REMINDER_AT_START;
+    CHECK(!reminderTriggered(event, 20261226, {2026, 12, 26}, 9 * 60 + 59));
+    CHECK(reminderTriggered(event, 20261226, {2026, 12, 26}, 10 * 60, &until));
+    CHECK_EQ(until, 0);
+    CHECK(reminderTriggered(event, 20261226, {2026, 12, 26}, 10 * 60 + 4));
+    CHECK(!reminderTriggered(event, 20261226, {2026, 12, 26}, 10 * 60 + 5));
+    CHECK(!reminderTriggered(event, 20261226, {2026, 12, 26}, 12 * 60));
+
+    // One day before a tomorrow-morning event.
+    PlannerItem tomorrow;
+    tomorrow.kind = PlannerItemKind::Event;
+    tomorrow.startMinutes = 9 * 60;
+    tomorrow.reminderMinutes = 24 * 60;
+    CHECK(!reminderTriggered(tomorrow, 20261227, {2026, 12, 26}, 8 * 60 + 59));
+    CHECK(reminderTriggered(tomorrow, 20261227, {2026, 12, 26}, 9 * 60, &until));
+    CHECK_EQ(until, 24 * 60);
+    CHECK(reminderTriggered(tomorrow, 20261227, {2026, 12, 26}, 9 * 60 + 4));
+    CHECK(!reminderTriggered(tomorrow, 20261227, {2026, 12, 26}, 9 * 60 + 5));
+
+    // A just-after-midnight event the next day triggers late tonight.
+    PlannerItem early;
+    early.kind = PlannerItemKind::Event;
+    early.startMinutes = 5;
+    early.reminderMinutes = 15;
+    CHECK(!reminderTriggered(early, 20261227, {2026, 12, 26}, 23 * 60 + 49));
+    CHECK(reminderTriggered(early, 20261227, {2026, 12, 26}, 23 * 60 + 50, &until));
+    CHECK_EQ(until, 15);
+
+    // Only timed events with a valid reminder can trigger.
+    event.reminderMinutes = REMINDER_NONE;
+    CHECK(!reminderTriggered(event, 20261226, {2026, 12, 26}, 10 * 60));
+    event.reminderMinutes = 0;
+    event.startMinutes = -1;
+    CHECK(!reminderTriggered(event, 20261226, {2026, 12, 26}, 9 * 60));
+    event.startMinutes = 10 * 60;
+    event.kind = PlannerItemKind::Task;
+    CHECK(!reminderTriggered(event, 20261226, {2026, 12, 26}, 10 * 60));
+    event.kind = PlannerItemKind::Note;
+    CHECK(!reminderTriggered(event, 20261226, {2026, 12, 26}, 10 * 60));
+    event.kind = PlannerItemKind::Event;
+    event.reminderMinutes = REMINDER_MAX_MINUTES + 1;
+    CHECK(!reminderTriggered(event, 20261226, {2026, 12, 26}, 10 * 60));
+}
+
+void testDailySummary() {
+    DailySummarySettings settings;
+    CHECK(!settings.enabled);
+    CHECK_EQ(settings.minutes, DAILY_SUMMARY_DEFAULT_MINUTES);
+    CHECK(settings.pendingTasks);
+    CHECK(settings.events);
+    CHECK(settings.tasksDue);
+    CHECK(dailySummaryTimeValid(0));
+    CHECK(dailySummaryTimeValid(23 * 60 + 59));
+    CHECK(!dailySummaryTimeValid(-1));
+    CHECK(!dailySummaryTimeValid(24 * 60));
+
+    settings.minutes = 8 * 60 + 17;
+    normalizeDailySummarySettings(settings);
+    CHECK_EQ(settings.minutes, 8 * 60);
+    settings.minutes = 23 * 60 + 59;
+    normalizeDailySummarySettings(settings);
+    CHECK_EQ(settings.minutes, 23 * 60 + 30);
+    settings.minutes = -10;
+    normalizeDailySummarySettings(settings);
+    CHECK_EQ(settings.minutes, 23 * 60 + 30);
+
+    settings.minutes = 8 * 60;
+    CHECK(!dailySummaryTriggered(settings, 8 * 60));
+    settings.enabled = true;
+    CHECK(!dailySummaryTriggered(settings, 7 * 60 + 59));
+    CHECK(dailySummaryTriggered(settings, 8 * 60));
+    CHECK(dailySummaryTriggered(settings, 8 * 60 + 4));
+    CHECK(!dailySummaryTriggered(settings, 8 * 60 + 5));
+    CHECK(!dailySummaryTriggered(settings, 12 * 60));
+
+    PlannerDb db;
+    ensureDefaultCalendar(db);
+    PlannerCalendar hidden;
+    hidden.id = 2;
+    hidden.name = "Hidden";
+    hidden.visible = false;
+    db.calendars.push_back(hidden);
+    const PlannerDate day {2026, 12, 27};
+    const int key = plannerDateKey(day);
+    auto addItem = [&](PlannerItemKind kind, uint32_t calendarId, bool done) {
+        PlannerItem item;
+        item.kind = kind;
+        item.calendarId = calendarId;
+        item.done = done;
+        item.title = "Item";
+        db.items[key].push_back(item);
+    };
+    addItem(PlannerItemKind::Event, 1, false);
+    addItem(PlannerItemKind::Event, 2, false);
+    addItem(PlannerItemKind::Task, 1, false);
+    addItem(PlannerItemKind::Task, 1, true);
+    addItem(PlannerItemKind::Task, 2, false);
+    addItem(PlannerItemKind::Note, 1, false);
+    PlannerItem otherDay;
+    otherDay.kind = PlannerItemKind::Event;
+    otherDay.calendarId = 1;
+    db.items[plannerDateKey({2026, 12, 28})].push_back(otherDay);
+
+    const DailySummaryCounts counts = dailySummaryCounts(db, day);
+    CHECK_EQ(counts.events, 1);
+    CHECK_EQ(counts.pendingTasks, 1);
+    CHECK_EQ(counts.tasksDue, 2);
+    CHECK_STR(dailySummaryMessage(settings, counts), "Today: 1 pending task, 1 event, 2 tasks due");
+
+    settings.pendingTasks = false;
+    settings.tasksDue = false;
+    CHECK_STR(dailySummaryMessage(settings, counts), "Today: 1 event");
+    settings.pendingTasks = true;
+    settings.events = false;
+    CHECK_STR(dailySummaryMessage(settings, counts), "Today: 1 pending task");
+    settings.pendingTasks = false;
+    settings.tasksDue = true;
+    CHECK_STR(dailySummaryMessage(settings, counts), "Today: 2 tasks due");
+    settings.pendingTasks = true;
+    settings.events = true;
+    const DailySummaryCounts zero;
+    CHECK_STR(dailySummaryMessage(settings, zero), "Today: 0 pending tasks, 0 events, 0 tasks due");
+    settings.pendingTasks = false;
+    settings.events = false;
+    settings.tasksDue = false;
+    CHECK_STR(dailySummaryMessage(settings, counts), "Today: no summary categories selected");
+    CHECK_STR(dailySummaryKey(20261227), "daily|20261227");
+}
+
+void testIcsAndCaldav() {
+    // Encoding an event, task and note round-trips through the decoder.
+    {
+        PlannerDatedItem entry;
+        entry.dateKey = 20261226;
+        entry.item.kind = PlannerItemKind::Event;
+        entry.item.title = "Lunch; with Sam, maybe";
+        entry.item.notes = "Line one\nLine two";
+        entry.item.color = 5;
+        entry.item.startMinutes = 13 * 60;
+        entry.item.uid = "evt-1";
+        entry.item.id = 7;
+        entry.item.created = 1798329600;
+        entry.item.modified = 1798333200;
+        PlannerRemoteItem remote;
+        CHECK(decodePlannerIcs(encodePlannerIcs(entry, 1798400000), "\"etag-1\"", "", 0, remote));
+        CHECK_EQ(remote.dateKey, 20261226);
+        CHECK_STR(remote.uid, "evt-1");
+        CHECK_STR(remote.etag, "\"etag-1\"");
+        CHECK_EQ(remote.modified, 1798333200u);
+        CHECK(remote.item.kind == PlannerItemKind::Event);
+        CHECK_STR(remote.item.title, "Lunch; with Sam, maybe");
+        CHECK_STR(remote.item.notes, "Line one\nLine two");
+        CHECK_EQ(remote.item.color, 5);
+        CHECK_EQ(remote.item.startMinutes, 13 * 60);
+        CHECK(!remote.item.done);
+    }
+    {
+        // A reminder round-trips as a DISPLAY VALARM with a relative TRIGGER.
+        PlannerDatedItem entry;
+        entry.dateKey = 20261226;
+        entry.item.kind = PlannerItemKind::Event;
+        entry.item.title = "Dentist";
+        entry.item.startMinutes = 9 * 60;
+        entry.item.uid = "evt-rem";
+        entry.item.reminderMinutes = 15;
+        const std::string ics = encodePlannerIcs(entry, 100);
+        CHECK(ics.find("BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Dentist\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\n") != std::string::npos);
+        PlannerRemoteItem remote;
+        CHECK(decodePlannerIcs(ics, "et-rem", "", 0, remote));
+        CHECK_EQ(remote.item.reminderMinutes, 15);
+
+        entry.item.reminderMinutes = 0;
+        CHECK(decodePlannerIcs(encodePlannerIcs(entry, 100), "et-rem", "", 0, remote));
+        CHECK_EQ(remote.item.reminderMinutes, 0);
+        CHECK(encodePlannerIcs(entry, 100).find("TRIGGER:PT0S\r\n") != std::string::npos);
+
+        entry.item.reminderMinutes = 24 * 60;
+        CHECK(decodePlannerIcs(encodePlannerIcs(entry, 100), "et-rem", "", 0, remote));
+        CHECK_EQ(remote.item.reminderMinutes, 1440);
+
+        entry.item.reminderMinutes = 90;
+        CHECK(encodePlannerIcs(entry, 100).find("TRIGGER:-PT1H30M\r\n") != std::string::npos);
+        CHECK(decodePlannerIcs(encodePlannerIcs(entry, 100), "et-rem", "", 0, remote));
+        CHECK_EQ(remote.item.reminderMinutes, 90);
+
+        entry.item.reminderMinutes = REMINDER_NONE;
+        CHECK(encodePlannerIcs(entry, 100).find("BEGIN:VALARM") == std::string::npos);
+        CHECK(decodePlannerIcs(encodePlannerIcs(entry, 100), "et-rem", "", 0, remote));
+        CHECK_EQ(remote.item.reminderMinutes, -1);
+
+        // Untimed events and todos never carry a reminder.
+        entry.item.reminderMinutes = 15;
+        entry.item.kind = PlannerItemKind::Task;
+        CHECK(encodePlannerIcs(entry, 100).find("BEGIN:VALARM") == std::string::npos);
+        CHECK(decodePlannerIcs(encodePlannerIcs(entry, 100), "et-rem", "", 0, remote));
+        CHECK_EQ(remote.item.reminderMinutes, -1);
+    }
+    {
+        const std::string rawAlarm =
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:alarm-1\r\nSUMMARY:Call\r\n"
+            "DTSTART:20261226T090000Z\r\n"
+            "BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Call\r\nTRIGGER:-PT30M\r\nEND:VALARM\r\n"
+            "END:VEVENT\r\nEND:VCALENDAR\r\n";
+        PlannerRemoteItem remote;
+        CHECK(decodePlannerIcs(rawAlarm, "et", "", 0, remote));
+        CHECK_EQ(remote.item.reminderMinutes, 30);
+        const std::string afterStart =
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:alarm-2\r\nSUMMARY:Later\r\n"
+            "DTSTART:20261226T090000Z\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:PT5M\r\nEND:VALARM\r\n"
+            "END:VEVENT\r\nEND:VCALENDAR\r\n";
+        CHECK(decodePlannerIcs(afterStart, "et", "", 0, remote));
+        CHECK_EQ(remote.item.reminderMinutes, -1);
+        const std::string allDayAlarm =
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:alarm-3\r\nSUMMARY:Day\r\n"
+            "DTSTART;VALUE=DATE:20261226\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-P1D\r\nEND:VALARM\r\n"
+            "END:VEVENT\r\nEND:VCALENDAR\r\n";
+        CHECK(decodePlannerIcs(allDayAlarm, "et", "", 0, remote));
+        CHECK_EQ(remote.item.reminderMinutes, -1);
+    }
+    {
+        PlannerDatedItem entry;
+        entry.dateKey = 20261224;
+        entry.item.kind = PlannerItemKind::Event;
+        entry.item.title = "Holiday";
+        entry.item.color = 2;
+        entry.item.startMinutes = -1;
+        entry.item.uid = "evt-2";
+        PlannerRemoteItem remote;
+        CHECK(decodePlannerIcs(encodePlannerIcs(entry, 100), "\"e2\"", "", 0, remote));
+        CHECK_EQ(remote.dateKey, 20261224);
+        CHECK_EQ(remote.item.startMinutes, -1);
+        CHECK_EQ(remote.item.color, 2);
+    }
+    {
+        PlannerDatedItem entry;
+        entry.dateKey = 20261222;
+        entry.item.kind = PlannerItemKind::Task;
+        entry.item.title = "Expenses";
+        entry.item.color = 3;
+        entry.item.done = true;
+        entry.item.startMinutes = 7 * 60;
+        entry.item.uid = "task-1";
+        PlannerRemoteItem remote;
+        CHECK(decodePlannerIcs(encodePlannerIcs(entry, 100), "\"e3\"", "", 0, remote));
+        CHECK(remote.item.kind == PlannerItemKind::Task);
+        CHECK(remote.item.done);
+        CHECK_EQ(remote.item.startMinutes, 7 * 60);
+        CHECK_EQ(remote.dateKey, 20261222);
+        CHECK_EQ(remote.item.color, 3);
+    }
+    {
+        PlannerDatedItem entry;
+        entry.dateKey = 20261227;
+        entry.item.kind = PlannerItemKind::Note;
+        entry.item.title = "Party checklist";
+        entry.item.notes = "Ice\nCups";
+        entry.item.color = 0;
+        entry.item.startMinutes = -1;
+        entry.item.uid = "note-1";
+        PlannerRemoteItem remote;
+        CHECK(decodePlannerIcs(encodePlannerIcs(entry, 100), "\"e4\"", "", 0, remote));
+        CHECK(remote.item.kind == PlannerItemKind::Note);
+        CHECK_EQ(remote.dateKey, 20261227);
+        CHECK_EQ(remote.item.startMinutes, -1);
+        CHECK_STR(remote.item.notes, "Ice\nCups");
+    }
+
+    // A raw Radicale-style reply: UTC and all-day values, UID fallback,
+    // recurrence flag, cancelled skip and a missing component.
+    const std::string rawEvent =
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:raw-1\r\n"
+        "SUMMARY:Team sync\r\nDESCRIPTION:Agenda\\nNotes\r\nDTSTART:20261226T090000Z\r\n"
+        "DTEND:20261226T100000Z\r\nLAST-MODIFIED:20261220T120000Z\r\n"
+        "X-ROSEPLANNER-COLOR:6\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    {
+        PlannerRemoteItem remote;
+        bool recurring = true;
+        CHECK(decodePlannerIcs(rawEvent, "et", "", 1, remote, &recurring));
+        CHECK(!recurring);
+        CHECK_STR(remote.uid, "raw-1");
+        CHECK_EQ(remote.item.color, 6);
+        CHECK_STR(remote.item.title, "Team sync");
+        CHECK_STR(remote.item.notes, "Agenda\nNotes");
+        CHECK_EQ(remote.modified, 20261220u * 0 + 1797768000u); // 2026-12-20T12:00:00Z
+    }
+    {
+        const std::string allDay =
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Trip\r\nDTSTART;VALUE=DATE:20261228\r\n"
+            "RRULE:FREQ=WEEKLY;COUNT=3\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        PlannerRemoteItem remote;
+        bool recurring = false;
+        CHECK(decodePlannerIcs(allDay, "et", "from-href", 4, remote, &recurring));
+        CHECK(recurring);
+        CHECK_STR(remote.uid, "from-href");
+        CHECK_EQ(remote.dateKey, 20261228);
+        CHECK_EQ(remote.item.startMinutes, -1);
+        CHECK_EQ(remote.item.color, 4);
+    }
+    {
+        const std::string cancelled =
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\nSTATUS:CANCELLED\r\nDTSTART:20261226T090000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        PlannerRemoteItem remote;
+        CHECK(!decodePlannerIcs(cancelled, "et", "u", 0, remote));
+        CHECK(!decodePlannerIcs("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n", "et", "u", 0, remote));
+    }
+    {
+        const std::string rawTodo =
+            "BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:t-raw\r\nSUMMARY:Pay rent\r\n"
+            "DUE;VALUE=DATE:20261230\r\nSTATUS:COMPLETED\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+        PlannerRemoteItem remote;
+        CHECK(decodePlannerIcs(rawTodo, "et", "", 0, remote));
+        CHECK(remote.item.kind == PlannerItemKind::Task);
+        CHECK(remote.item.done);
+        CHECK_EQ(remote.dateKey, 20261230);
+        CHECK_EQ(remote.item.startMinutes, -1);
+    }
+    {
+        const std::string rawJournal =
+            "BEGIN:VCALENDAR\r\nBEGIN:VJOURNAL\r\nUID:j-raw\r\nSUMMARY:Idea\r\n"
+            "DESCRIPTION:Body\r\nDTSTART;VALUE=DATE:20261229\r\nEND:VJOURNAL\r\nEND:VCALENDAR\r\n";
+        PlannerRemoteItem remote;
+        CHECK(decodePlannerIcs(rawJournal, "et", "", 0, remote));
+        CHECK(remote.item.kind == PlannerItemKind::Note);
+        CHECK_EQ(remote.dateKey, 20261229);
+        CHECK_EQ(remote.item.startMinutes, -1);
+    }
+    CHECK_STR(plannerIcsUidFromHref("/alice/cal/abc-123.ics"), "abc-123");
+    CHECK_STR(plannerIcsUidFromHref("https://host/cal/x/"), "x");
+
+    // REPORT multistatus extracts href, ETag and calendar-data.
+    const std::string reportXml =
+        "<?xml version=\"1.0\"?><D:multistatus xmlns:D=\"DAV:\" xmlns:C=\"urn:ietf:params:xml:ns:caldav\">"
+        "<D:response><D:href>/alice/cal/a.ics</D:href><D:propstat><D:prop>"
+        "<D:getetag>&quot;e-a&quot;</D:getetag><C:calendar-data>BEGIN:VCALENDAR\nEND:VCALENDAR</C:calendar-data>"
+        "</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>"
+        "<D:response><D:href>/alice/cal/</D:href><D:propstat><D:prop><D:getetag/></D:prop>"
+        "<D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>"
+        "</D:multistatus>";
+    const auto report = parseCaldavReport(reportXml);
+    CHECK_EQ(report.size(), 1u);
+    CHECK_STR(report[0].href, "/alice/cal/a.ics");
+    CHECK_STR(report[0].etag, "\"e-a\"");
+    CHECK(report[0].calendarData.find("BEGIN:VCALENDAR") != std::string::npos);
+
+    // PROPFIND discovery: principal, home set, calendar collection with colour
+    // and read-only privileges, and non-calendar collections ignored.
+    const std::string rootXml =
+        "<D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>/</D:href><D:propstat><D:prop>"
+        "<D:current-user-principal><D:href>/alice/</D:href></D:current-user-principal>"
+        "<D:resourcetype><D:collection/></D:resourcetype>"
+        "</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>";
+    const auto root = parseCaldavPropfind(rootXml);
+    CHECK_STR(root.currentUserPrincipalHref, "/alice/");
+    CHECK_EQ(root.collections.size(), 0u);
+    const std::string homeXml =
+        "<D:multistatus xmlns:D=\"DAV:\" xmlns:C=\"urn:ietf:params:xml:ns:caldav\"><D:response><D:href>/alice/</D:href>"
+        "<D:propstat><D:prop><C:calendar-home-set><D:href>/alice/</D:href></C:calendar-home-set></D:prop>"
+        "<D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>"
+        "<D:response><D:href>/alice/work/</D:href><D:propstat><D:prop>"
+        "<D:resourcetype><D:collection/><C:calendar/></D:resourcetype><D:displayname>Work &amp; Home</D:displayname>"
+        "<C:calendar-color>#5B9BF8FF</C:calendar-color>"
+        "<D:current-user-privilege-set><D:privilege><D:read/></D:privilege><D:privilege><D:write/></D:privilege></D:current-user-privilege-set>"
+        "</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>"
+        "<D:response><D:href>/alice/ro/</D:href><D:propstat><D:prop>"
+        "<D:resourcetype><D:collection/><C:calendar/></D:resourcetype>"
+        "<D:current-user-privilege-set><D:privilege><D:read/></D:privilege></D:current-user-privilege-set>"
+        "</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>"
+        "<D:response><D:href>/alice/notes/</D:href><D:propstat><D:prop>"
+        "<D:resourcetype><D:collection/></D:resourcetype></D:prop>"
+        "<D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>";
+    const auto home = parseCaldavPropfind(homeXml);
+    CHECK_STR(home.calendarHomeSetHref, "/alice/");
+    CHECK_EQ(home.collections.size(), 2u);
+    CHECK_STR(home.collections[0].href, "/alice/work/");
+    CHECK_STR(home.collections[0].displayName, "Work & Home");
+    CHECK(!home.collections[0].readOnly);
+    CHECK(home.collections[1].readOnly);
+
+    CHECK_STR(resolveCaldavUrl("https://parden.loelinverse.com/", "/alice/work/"), "https://parden.loelinverse.com/alice/work/");
+    CHECK_STR(resolveCaldavUrl("https://parden.loelinverse.com/alice/", "work/"), "https://parden.loelinverse.com/alice/work/");
+    CHECK_STR(resolveCaldavUrl("https://host/a/b", "/x/"), "https://host/x/");
+    std::string normalized;
+    CHECK(normalizeCaldavServerUrl("  https://parden.loelinverse.com/  ", normalized));
+    CHECK_STR(normalized, "https://parden.loelinverse.com");
+    CHECK(!normalizeCaldavServerUrl("parden.loelinverse.com", normalized));
+    CHECK(!normalizeCaldavServerUrl("ftp://host", normalized));
+    CHECK_STR(caldavCollectionNameFromHref("https://host/alice/My%20Work/"), "My Work");
+    CHECK_EQ(caldavPaletteIndexFromColor("#5B9BF8FF", 7), 0);
+    CHECK_EQ(caldavPaletteIndexFromColor("#F17C93", 0), 5);
+    CHECK_EQ(caldavPaletteIndexFromColor("", 6), 6);
+}
+
 } // namespace
 
 int main() {
@@ -1551,8 +2139,11 @@ int main() {
     testDemoData();
     testWeekBuckets();
     testQuickAdd();
+    testReminders();
+    testDailySummary();
     testStorage();
     testSyncPlanner();
+    testIcsAndCaldav();
 
     if (failures > 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);

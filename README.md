@@ -8,7 +8,7 @@ App Hub repository for Loelinverse's Tactility apps, published with
 
 | App | ID | Version | Platforms | Summary |
 | --- | --- | --- | --- | --- |
-| [RosePlanner](Apps/RosePlanner) | `com.loelin.roseplanner` | 0.3.0 (code 3) | `esp32p4` | Ortholinear calendar & Day view |
+| [RosePlanner](Apps/RosePlanner) | `com.loelin.roseplanner` | 0.13.0 (code 13) | `esp32p4` | Ortholinear calendar & Day view |
 | [RoseProcessor](Apps/RoseProcessor) | `com.loelin.roseprocessor` | 0.1.1 (code 2) | `esp32p4`, `esp32s3` | Markdown WYSIWYG word processor |
 
 Both apps target SDK `0.11.0-dev`, so the publisher files them under the `develop/0.11` catalog.

@@ -63,8 +63,16 @@ PlannerSurfaces makePlannerSurfaces(lv_obj_t* parent) {
     // weekday tone; day-band hours simply use the normal cell surface.
     const Rgb night = toneShift(weekday, 0.55, 0.0, settings.is_dark ? -0.045 : -0.06);
 
+    // Banded columns: quiet alternate-column tone between the base surface and
+    // the normal weekday/weekend tones, so stripes read without competing with
+    // today/selected highlights or item bars.
+    const Rgb banded = toneShift(weekday, 0.92, 0.0, settings.is_dark ? -0.025 : -0.022);
+    const Rgb bandedWeekend = toneShift(weekend, 0.92, 0.0, settings.is_dark ? -0.032 : -0.028);
+
     surfaces.weekdayCell = toLvgl(weekday);
     surfaces.weekendCell = toLvgl(weekend);
+    surfaces.bandedCell = toLvgl(banded);
+    surfaces.bandedWeekendCell = toLvgl(bandedWeekend);
     surfaces.nightCell = toLvgl(night);
     return surfaces;
 }

@@ -83,6 +83,19 @@ bool isDayPanel(int panel) {
     return panel >= DAY_FIRST_PANEL && panel < DAY_END_PANEL;
 }
 
+bool isDayMinutes(int minutes, int dayStartMinutes, int dayEndMinutes) {
+    if (dayStartMinutes >= dayEndMinutes) return false;
+    const int day = 24 * 60;
+    int normalized = minutes % day;
+    if (normalized < 0) normalized += day;
+    return normalized >= dayStartMinutes && normalized < dayEndMinutes;
+}
+
+bool isDayPanel(int panel, int dayStartMinutes, int dayEndMinutes) {
+    if (panel < 0 || panel >= DAY_PANEL_COUNT) return false;
+    return isDayMinutes(panel * DAY_PANEL_MINUTES + DAY_PANEL_MINUTES / 2, dayStartMinutes, dayEndMinutes);
+}
+
 const char* dayPanelLabel(int panel) {
     static constexpr const char* LABELS[DAY_PANEL_COUNT] = {
         "00-02", "02-04", "04-06",

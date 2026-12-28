@@ -1,7 +1,9 @@
 #include "RosePlannerApp.h"
+#include "PlannerCaldav.h"
 
 #include <app/event.h>
 #include <app/scheduler.h>
+#include <lvgl/lvgl.h>
 #include <tactility/check.h>
 
 extern "C" int main(int argc, char* argv[]) {
@@ -18,6 +20,12 @@ extern "C" int main(int argc, char* argv[]) {
     TaskEventGroup eventGroup {};
     task_event_group_construct(&eventGroup);
 
+    uint32_t caldavBit = 0;
+    check(task_event_group_claim_bit(&eventGroup, &caldavBit) == ERROR_NONE);
+    PlannerCaldavWorker caldavWorker;
+    caldavWorker.init(&eventGroup, caldavBit);
+    context.caldav = &caldavWorker;
+
     AppEventSubscription subscription {};
     check(app_event_subscribe(&subscription, &eventGroup) == ERROR_NONE);
 
@@ -30,7 +38,13 @@ extern "C" int main(int argc, char* argv[]) {
 
     bool shouldClose = false;
     while (!shouldClose) {
-        task_event_group_wait_any(&eventGroup, nullptr, portMAX_DELAY);
+        uint32_t flags = 0;
+        task_event_group_wait_any(&eventGroup, &flags, portMAX_DELAY);
+        if ((flags & caldavBit) != 0) {
+            lvgl_lock();
+            rosePlannerHandleCaldavDone(&context);
+            lvgl_unlock();
+        }
 
         AppEvent event {};
         while (app_event_poll(&subscription, &event) == ERROR_NONE) {
@@ -41,8 +55,10 @@ extern "C" int main(int argc, char* argv[]) {
         }
     }
 
+    caldavWorker.cancel();
     window_manager_remove(context.window);
     check(app_event_unsubscribe(&subscription) == ERROR_NONE);
+    task_event_group_release_bit(&eventGroup, caldavBit);
     task_event_group_destruct(&eventGroup);
     return 0;
 }

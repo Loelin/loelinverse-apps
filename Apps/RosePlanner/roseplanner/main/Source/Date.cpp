@@ -75,6 +75,11 @@ PlannerDate addDays(const PlannerDate& date, int days) {
     return civilFromDays(daysFromCivil(date.year, date.month, date.day) + days);
 }
 
+int daysBetween(const PlannerDate& from, const PlannerDate& to) {
+    const int64_t delta = daysFromCivil(to.year, to.month, to.day) - daysFromCivil(from.year, from.month, from.day);
+    return static_cast<int>(delta);
+}
+
 PlannerDate addMonths(const PlannerDate& date, int months) {
     const int totalMonths = date.year * 12 + (date.month - 1) + months;
     int year = totalMonths / 12;
@@ -150,4 +155,31 @@ std::string weekTitle(const PlannerDate& anyDayInWeek) {
 
 bool isWeekendColumn(int column) {
     return column == 5 || column == 6;
+}
+
+int isoWeekNumber(const PlannerDate& date) {
+    const PlannerDate thursday = addDays(date, 3 - weekdayMondayFirst(date));
+    const int64_t dayOfYear = daysFromCivil(thursday.year, thursday.month, thursday.day) -
+        daysFromCivil(thursday.year, 1, 1) + 1;
+    return static_cast<int>((dayOfYear - 1) / 7 + 1);
+}
+
+std::string weekTitleNumbered(const PlannerDate& anyDayInWeek) {
+    static constexpr const char* SHORT_MONTHS[] = {
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    };
+    const auto shortMonth = [](int month) -> std::string {
+        if (month < 1 || month > 12) return {};
+        return SHORT_MONTHS[month - 1];
+    };
+    const PlannerDate start = weekStartFor(anyDayInWeek);
+    const PlannerDate end = addDays(start, 6);
+    std::string title = "Week " + std::to_string(isoWeekNumber(anyDayInWeek)) + ": ";
+    if (start.year == end.year && start.month == end.month) {
+        return title + std::to_string(start.day) + "-" + std::to_string(end.day) + " " +
+            shortMonth(start.month) + " " + std::to_string(start.year);
+    }
+    return title + std::to_string(start.day) + " " + shortMonth(start.month) + " " +
+        std::to_string(start.year) + " - " + std::to_string(end.day) + " " + shortMonth(end.month) + " " +
+        std::to_string(end.year);
 }

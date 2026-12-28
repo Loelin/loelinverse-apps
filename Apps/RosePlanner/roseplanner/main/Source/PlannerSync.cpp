@@ -1,6 +1,7 @@
 #include "PlannerSync.h"
 
 #include "ColorMath.h"
+#include "Reminder.h"
 
 #include <algorithm>
 #include <utility>
@@ -12,6 +13,9 @@ constexpr int MINUTES_PER_DAY = 24 * 60;
 void sanitizeItem(PlannerItem& item) {
     if (item.color >= ROSE_SWATCH_COUNT) item.color = 0;
     if (item.startMinutes < -1 || item.startMinutes >= MINUTES_PER_DAY) item.startMinutes = -1;
+    if (item.kind != PlannerItemKind::Event || item.startMinutes < 0 || !reminderValid(item.reminderMinutes)) {
+        item.reminderMinutes = REMINDER_NONE;
+    }
 }
 
 PlannerItem mergeRemote(const PlannerItem& local, const PlannerRemoteItem& remote, uint32_t calendarId) {
