@@ -170,6 +170,20 @@ bool httpRequest(const std::string& method, const std::string& url, const std::s
     return true;
 }
 
+bool fetchIcsFeed(const std::string& url, std::string& body, std::string& error) {
+    HttpResponse response;
+    const std::map<std::string, std::string> headers = {
+        {"Accept", "text/calendar, text/plain;q=0.9, */*;q=0.8"},
+    };
+    if (!httpRequest("GET", url, {}, headers, "", "", response, error)) return false;
+    if (response.status != 200) {
+        error = httpStatusError(response.status);
+        return false;
+    }
+    body = std::move(response.body);
+    return true;
+}
+
 bool verifyCollection(const std::string& url, const std::string& username, const std::string& password,
                       std::string& error) {
     static const char* QUERY_BODY =
@@ -251,6 +265,31 @@ bool putResource(const std::string& url, const std::string& ics, const std::stri
 void syncOneCalendar(CaldavSyncJob& job, CaldavSyncOutcome& outcome, std::atomic<bool>& cancelled) {
     outcome.calendarId = job.calendarId;
     std::string error;
+    if (job.icsFeed) {
+        std::string body;
+        if (!fetchIcsFeed(job.url, body, error)) {
+            outcome.error = error;
+            return;
+        }
+        if (cancelled.load()) return;
+        std::vector<PlannerRemoteItem> remoteItems;
+        int recurring = 0;
+        const std::string prefix = "feed-" + std::to_string(job.calendarId) + "-";
+        if (!decodePlannerIcsFeed(body, prefix, job.fallbackColor, remoteItems, &recurring, nullptr)) {
+            outcome.error = "Not an iCalendar feed";
+            return;
+        }
+        uint32_t nextId = job.nextId == 0 ? 1 : job.nextId;
+        PlannerSyncPlan plan = planCalendarSync(job.calendarId, job.local, job.tombstones, remoteItems, job.now, true, nextId);
+        outcome.nextId = nextId;
+        outcome.downloaded = plan.downloaded;
+        outcome.uploaded = 0;
+        outcome.conflicts = plan.conflicts;
+        outcome.recurrenceSkipped = recurring;
+        outcome.plan = std::move(plan);
+        outcome.ok = true;
+        return;
+    }
     std::vector<CaldavReportResource> resources;
     if (!reportCollection(withTrailingSlash(job.url), job.username, job.password, resources, error)) {
         outcome.error = error;
@@ -342,7 +381,7 @@ void PlannerCaldavWorker::init(TaskEventGroup* group, uint32_t bit) {
 
 bool PlannerCaldavWorker::startConnect(const std::string& serverUrl, const std::string& username,
                                        const std::string& password,
-                                       std::vector<CaldavDiscoveredCollection> candidates) {
+                                       std::vector<CaldavDiscoveredCollection> candidates, int provider) {
     if (thread != nullptr) return false;
     pendingVerify = true;
     pendingResult = CaldavJobResult {};
@@ -350,6 +389,7 @@ bool PlannerCaldavWorker::startConnect(const std::string& serverUrl, const std::
     pendingResult.accountUrl = serverUrl;
     pendingResult.accountUser = username;
     pendingResult.accountPassword = password;
+    pendingResult.provider = provider;
     pendingResult.collections = std::move(candidates);
     cancelled = false;
     done = false;
@@ -421,6 +461,39 @@ void PlannerCaldavWorker::run() {
     if (pendingVerify) {
         std::vector<CaldavDiscoveredCollection> verified;
         std::string error;
+        if (pendingResult.provider == 2) {
+            for (CaldavDiscoveredCollection candidate : pendingResult.collections) {
+                if (cancelled.load()) {
+                    pendingResult.error = "Cancelled";
+                    pendingResult.collections.clear();
+                    return;
+                }
+                std::string body;
+                std::string verifyError;
+                std::vector<PlannerRemoteItem> items;
+                std::string feedName;
+                if (!fetchIcsFeed(candidate.href, body, verifyError) ||
+                    !decodePlannerIcsFeed(body, "verify-", 0, items, nullptr, &feedName)) {
+                    if (verifyError.empty()) verifyError = "Not an iCalendar feed";
+                    error = candidate.displayName.empty() ? candidate.href : candidate.displayName;
+                    error += ": " + verifyError;
+                    break;
+                }
+                if (!feedName.empty()) candidate.displayName = feedName;
+                candidate.readOnly = true;
+                verified.push_back(std::move(candidate));
+            }
+            if (error.empty()) {
+                pendingResult.collections = std::move(verified);
+                pendingResult.ok = true;
+            } else {
+                pendingResult.error = error;
+                pendingResult.collections.clear();
+            }
+            LOG_I(TAG, "verify ICS: ok=%d calendars=%u error=%s", pendingResult.ok ? 1 : 0,
+                  static_cast<unsigned>(pendingResult.collections.size()), pendingResult.error.c_str());
+            return;
+        }
         for (const CaldavDiscoveredCollection& candidate : pendingResult.collections) {
             if (cancelled.load()) {
                 pendingResult.error = "Cancelled";

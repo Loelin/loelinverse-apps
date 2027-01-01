@@ -40,6 +40,8 @@ check exists label[text="00-04"]
 check count label[text="00-04"] 7
 check count label[text="08-12"] 7
 check count label[text="20-24"] 7
+# Today's current four-hour block shows the current-hour HH:00 badge.
+check exists label[text*=":00"]
 check missing label[text="Mon"]
 check missing label[text="\uE90F\uF159"]
 
@@ -348,8 +350,8 @@ click icon_button[text="\uE314"]:nth(0)
 check exists label[text="Mon"]
 check missing label[text="00-02"]
 
-# CalDAV account setup opens with an empty server URL; Cancel returns to the
-# calendars list without changing anything.
+# CalDAV account setup opens with the Radicale server prefilled; Cancel
+# returns to the calendars list without changing anything.
 click icon_button[text="\uE5D4"]
 click "Options"
 click "Calendars"
@@ -361,6 +363,17 @@ check exists label[text="Password"]
 check exists "Connect"
 check exists "Cancel"
 # No server host is baked into the app: the URL field starts empty.
+check text textarea:nth(0) ""
+# The PARDEN provider preset fills the cloudflared SSOT server URL; all fields stay editable.
+check exists "PARDEN"
+check exists "Custom"
+check exists "ICS"
+click "PARDEN"
+check text textarea:nth(0) "https://sync.loelinverse.com/loelin"
+click "ICS"
+check exists label[text="ICS URL"]
+check text textarea:nth(0) ""
+click "Custom"
 check text textarea:nth(0) ""
 click "Cancel"
 check exists label[text="Calendars"]
@@ -556,14 +569,18 @@ check missing label[text="Reminder check"]
 click icon_button[text="\uE314"]:nth(0)
 check exists label[text="Mon"]
 
-# New items can pick any visible calendar (including a CalDAV calendar) in the
-# Day editor; existing items show their calendar. Add a second local calendar
-# for this check, save the item into it, then clean both up.
+# New items pick any visible calendar (including a CalDAV calendar) in the
+# Day editor; existing items can also be moved to another calendar, and the
+# Default button chooses the calendar new items start in. Add Calendar 2, make
+# it the default, move the item to Personal, then delete it and Calendar 2.
 click icon_button[text="\uE5D4"]
 click "Options"
 click "Calendars"
 click "\uE145"
 check exists label[text="Calendar 2"]
+click 'obj[clickable][text="Default"]:nth(1)'
+check checked obj[clickable][text="Default"]:nth(1)
+check exists label[text*="default"]
 click icon_button[text="\uE314"]:nth(0)
 check exists label[text="Mon"]
 click icon_button[text="\uE5D4"]
@@ -572,10 +589,8 @@ click "+ Add"
 check exists "New item"
 settext textarea:nth(0) "Picker test"
 check exists label[text="Calendar"]
-check exists label[text="Personal"]
-# Calendar arrows sit at x 617..659 (previous) and 1051..1093 (next), y 265.
-tap 1072 265
 check exists label[text="Calendar 2"]
+# Calendar arrows sit at x 617..659 (previous) and 1051..1093 (next), y 265.
 tap 638 265
 check exists label[text="Personal"]
 tap 1072 265
@@ -584,6 +599,12 @@ click "Save"
 check exists label[text="Picker test"]
 click 'obj[text="Picker test"][clickable]'
 check exists label[text="Calendar 2"]
+# Existing items use the same arrows to move between calendars.
+tap 638 265
+check exists label[text="Personal"]
+click "Save"
+click 'obj[text="Picker test"][clickable]'
+check exists label[text="Personal"]
 click "Delete"
 check missing label[text="Picker test"]
 click icon_button[text="\uE314"]:nth(0)
@@ -742,11 +763,15 @@ check exists label[text="Banded columns"]
 check exists label[text="Shade alternate columns in Month and Week views"]
 check exists label[text="Week view title"]
 check exists label[text="Show week number and 3-letter month names"]
+check exists label[text="Default calendar"]
+check exists label[text="Calendar used for quick add and new items"]
+check exists label[text="Personal"]
 check count obj[clickable][text="On"] 0
-# Scrolled-to-bottom toggle buttons are centred at (1108,565) and (1108,663).
-tap 1108 565
+# Scrolled-to-bottom toggle buttons are centred at (1108,467) and (1108,565);
+# the Default calendar arrows sit at (786,663) and (1146,663).
+tap 1108 467
 check checked obj[text="On"]
-tap 1108 663
+tap 1108 565
 check count obj[clickable][text="On"] 2
 click icon_button[text="\uE314"]:nth(0)
 check exists label[text="Mon"]
@@ -758,8 +783,8 @@ click icon_button[text="\uE5D4"]
 click "Options"
 check count obj[clickable][text="On"] 2
 # Restore defaults: Banded columns off, Week view title off.
+tap 1108 467
 tap 1108 565
-tap 1108 663
 check count obj[clickable][text="On"] 0
 click icon_button[text="\uE314"]:nth(0)
 check count label[text="00-04"] 7

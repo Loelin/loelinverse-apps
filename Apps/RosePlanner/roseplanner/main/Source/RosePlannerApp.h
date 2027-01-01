@@ -75,6 +75,11 @@ struct RosePlannerContext {
     lv_obj_t* menuScrim = nullptr;
     lv_obj_t* menuCard = nullptr;
     uint32_t menuOpenedAt = 0;
+    /** Modal sync-status overlay (created on lv_layer_top), shared by Tab5 and watch. */
+    lv_obj_t* syncDialogScrim = nullptr;
+    lv_obj_t* syncDialogStatusLabel = nullptr;
+    lv_obj_t* syncDialogSyncButton = nullptr;
+    uint32_t syncDialogOpenedAt = 0;
     lv_obj_t* board = nullptr;
     lv_obj_t* headerCells[board::COLUMNS] {};
     lv_obj_t* cells[board::CELL_COUNT] {};
@@ -90,6 +95,8 @@ struct RosePlannerContext {
 
     /** Two-hour panel that contained the local time at the last Day refresh. */
     int nowPanel = -1;
+    /** Local hour shown by the Week view current-hour marker at the last board refresh. */
+    int weekNowHour = -1;
     bool refreshing = false;
     /** True while the Calendars panel is being rebuilt (guards size-change events). */
     bool rebuildingCalendars = false;
@@ -107,6 +114,8 @@ struct RosePlannerContext {
     std::string caldavDraftUser;
     std::string caldavDraftPassword;
     std::string caldavDraftCalendars;
+    /** 0 = Custom CalDAV, 1 = PARDEN cloudflared preset (all fields stay editable). */
+    int caldavDraftProvider = 0;
     std::string caldavMessage;
     lv_obj_t* caldavUrlInput = nullptr;
     lv_obj_t* caldavUserInput = nullptr;
@@ -122,6 +131,8 @@ struct RosePlannerContext {
     bool bandedColumns = false;
     /** Options: show ISO week number and abbreviated months in the Week title. */
     bool weekNumberTitle = false;
+    /** Calendars: calendar id that receives new items; 0 = first visible calendar. */
+    uint32_t defaultCalendarId = 0;
     /** Options: once-a-day summary notification and its selected counts. */
     bool dailySummaryEnabled = false;
     int dailySummaryMinutes = 8 * 60;
@@ -139,6 +150,26 @@ struct RosePlannerContext {
     std::string calendarEditName;
     int calendarEditColor = 0;
     lv_obj_t* calendarNameInput = nullptr;
+
+    /**
+     * Compact watch layout (T-Watch Ultra, 410x410 app area). The regular Tab5
+     * layout is kept untouched; only this mode uses the compact widgets, paged
+     * Day/Options/Calendars/editor screens and the bottom pager bar.
+     */
+    bool watchMode = false;
+    lv_obj_t* watchToolbar = nullptr;
+    lv_obj_t* watchTitleButton = nullptr;
+    lv_obj_t* watchTitleLabel = nullptr;
+    lv_obj_t* watchNavButton = nullptr;
+    lv_obj_t* watchQuickAddButton = nullptr;
+    lv_obj_t* watchMenuButton = nullptr;
+    lv_obj_t* watchPagerBar = nullptr;
+    int watchDayPage = 0;
+    int watchEditorPage = 0;
+    int watchCalendarsPage = 0;
+    int watchAccountPage = 0;
+    int watchOptionsPage = 0;
+    lv_area_t watchArea {};
 };
 
 void rosePlannerCreateWidgets(lv_obj_t* parent, void* userData);

@@ -28,6 +28,8 @@ struct CaldavSyncJob {
     std::vector<PlannerTombstone> tombstones;
     uint32_t now = 0;
     uint32_t nextId = 1;
+    /** True for an HTTPS .ics subscription: fetch the feed read-only instead of CalDAV REPORT/PUT/DELETE. */
+    bool icsFeed = false;
 };
 
 struct CaldavSyncOutcome {
@@ -51,6 +53,7 @@ struct CaldavJobResult {
     std::string accountUrl;
     std::string accountUser;
     std::string accountPassword;
+    int provider = 0; // 0 custom, 1 PARDEN, 2 ICS subscription
     std::vector<CaldavDiscoveredCollection> collections;
     std::vector<CaldavSyncOutcome> calendars;
 };
@@ -69,7 +72,7 @@ public:
      * each (credentials + reachability check). Returns them as collections.
      */
     bool startConnect(const std::string& serverUrl, const std::string& username, const std::string& password,
-                      std::vector<CaldavDiscoveredCollection> candidates);
+                      std::vector<CaldavDiscoveredCollection> candidates, int provider = 0);
 
     /** Starts a sync pass over one or more remote calendar collections. */
     bool startSync(std::vector<CaldavSyncJob> jobs);

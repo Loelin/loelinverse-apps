@@ -62,7 +62,7 @@ cached system font without ever using it directly.
 
 ## Build
 
-The app targets SDK `0.11.0-dev`. From the repository root, with ESP-IDF v6.1 exported:
+The app targets SDK `0.12.0-dev`. From the repository root, with ESP-IDF v6.1 exported:
 
 ```sh
 export TACTILITY_SDK_PATH="$HOME/.tactility"

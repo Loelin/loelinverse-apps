@@ -83,6 +83,8 @@ int cellY(const Metrics& metrics, int row);
 int weekSlotForMinutes(int startMinutes);
 /** "00-04", "04-08", "08-12", "12-16", "16-20", "20-24" */
 const char* weekSlotLabel(int slot);
+/** Current local hour (0-23) for the Week view "now" marker; clamps clock minutes. */
+int weekHourForMinutes(int minutes);
 
 /** The two-hour panel for a start time, or -1 for untimed items. */
 int dayPanelForMinutes(int startMinutes);

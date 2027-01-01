@@ -33,6 +33,7 @@ namespace {
 /** Must match manifest.properties' app.id; used for the user data directory. */
 constexpr const char* APP_ID = "com.loelin.roseplanner";
 constexpr auto* TAG = "RosePlanner";
+constexpr const char* PARDEN_CALDAV_SERVER = "https://sync.loelinverse.com/loelin";
 
 /**
  * Context with a queued Calendars-panel rebuild. lv_async_call_cancel is not
@@ -41,6 +42,7 @@ constexpr auto* TAG = "RosePlanner";
  */
 RosePlannerContext* pendingCalendarsRefresh = nullptr;
 RosePlannerContext* pendingOptionsRefresh = nullptr;
+RosePlannerContext* pendingWatchDayRefresh = nullptr;
 
 constexpr lv_opa_t OPA_FULL = 255;
 constexpr lv_opa_t OPA_TRANSP = LV_OPA_TRANSP;
@@ -85,6 +87,7 @@ constexpr const char* DAY_END_SETTING = "options_day_end_minutes";
 constexpr const char* DEFAULT_VIEW_SETTING = "options_default_view";
 constexpr const char* BANDED_COLUMNS_SETTING = "options_banded_columns";
 constexpr const char* WEEK_NUMBER_SETTING = "options_week_numbers";
+constexpr const char* DEFAULT_CALENDAR_SETTING = "options_default_calendar_id";
 constexpr const char* DAILY_SUMMARY_ENABLED_SETTING = "daily_summary_enabled";
 constexpr const char* DAILY_SUMMARY_TIME_SETTING = "daily_summary_time";
 constexpr const char* DAILY_SUMMARY_PENDING_SETTING = "daily_summary_pending";
@@ -100,6 +103,9 @@ void refreshOptionsPanel(RosePlannerContext* context);
 void closeViewMenu(RosePlannerContext* context);
 void closeQuickAddDialog(RosePlannerContext* context);
 void openQuickAddDialog(RosePlannerContext* context);
+void openSyncDialog(RosePlannerContext* context);
+void closeSyncDialog(RosePlannerContext* context);
+void updateSyncDialog(RosePlannerContext* context);
 void setView(RosePlannerContext* context, PlannerView view);
 void captureDraft(RosePlannerContext* context);
 void onToolbarNav(lv_event_t* event);
@@ -107,6 +113,9 @@ void onQuickAddScrimClicked(lv_event_t* event);
 void onQuickAddDialogSubmit(lv_event_t* event);
 void onQuickAddDialogCancel(lv_event_t* event);
 void onQuickAddShortcut(lv_event_t* event);
+void onSyncDialogSyncClicked(lv_event_t* event);
+void onSyncDialogCloseClicked(lv_event_t* event);
+void onSyncDialogScrimClicked(lv_event_t* event);
 
 // Day view callbacks (defined after the builders that reference them).
 void onDayRowClicked(lv_event_t* event);
@@ -127,6 +136,7 @@ void onCalendarToggleClicked(lv_event_t* event);
 void onCalendarAddClicked(lv_event_t* event);
 void onCalendarDeleteClicked(lv_event_t* event);
 void onCalendarEditClicked(lv_event_t* event);
+void onCalendarDefaultClicked(lv_event_t* event);
 void onCalendarEditColorClicked(lv_event_t* event);
 void onCalendarEditSaveClicked(lv_event_t* event);
 void onCalendarEditCancelClicked(lv_event_t* event);
@@ -135,6 +145,9 @@ void onCaldavConnectClicked(lv_event_t* event);
 void onCaldavCancelClicked(lv_event_t* event);
 void onCaldavSyncClicked(lv_event_t* event);
 void onSyncMainAction(void* userData);
+void onCaldavPardenClicked(lv_event_t* event);
+void onCaldavCustomClicked(lv_event_t* event);
+void onCaldavIcsClicked(lv_event_t* event);
 
 // Options panel callbacks.
 void onOptionsViewClicked(lv_event_t* event);
@@ -146,6 +159,8 @@ void onDefaultMonthClicked(lv_event_t* event);
 void onDefaultWeekClicked(lv_event_t* event);
 void onBandedColumnsClicked(lv_event_t* event);
 void onWeekNumberTitleClicked(lv_event_t* event);
+void onDefaultCalendarPrevClicked(lv_event_t* event);
+void onDefaultCalendarNextClicked(lv_event_t* event);
 void onDailySummaryToggleClicked(lv_event_t* event);
 void onDailySummaryMinus(lv_event_t* event);
 void onDailySummaryPlus(lv_event_t* event);
@@ -154,6 +169,16 @@ void onDailySummaryEventsClicked(lv_event_t* event);
 void onDailySummaryDueClicked(lv_event_t* event);
 void onNotifyVibrateClicked(lv_event_t* event);
 void refreshOptionsPanelDeferred(void* userData);
+
+// Compact watch UI (defined after the regular Tab5 builders).
+void refreshWatchAll(RosePlannerContext* context);
+void buildWatchDayPanel(RosePlannerContext* context, int width, int height);
+void buildWatchCalendarsPanel(RosePlannerContext* context, int width, int height);
+void buildWatchOptionsPanel(RosePlannerContext* context, int width, int height);
+void openWatchQuickAddDialog(RosePlannerContext* context);
+void openWatchViewMenu(RosePlannerContext* context);
+void openWatchSyncDialog(RosePlannerContext* context);
+void clampWatchPages(RosePlannerContext* context);
 
 /** Deferred rebuild used by the Calendars buttons, so the clicked row is not
  *  deleted while its own event is still being handled. */
@@ -167,6 +192,30 @@ void scheduleCalendarsRefresh(RosePlannerContext* context) {
 void scheduleOptionsRefresh(RosePlannerContext* context) {
     pendingOptionsRefresh = context;
     lv_async_call(refreshOptionsPanelDeferred, nullptr);
+}
+
+/** Deferred Day rebuild for the watch, so the clicked row/button is not freed
+ * while its own event is still being dispatched. */
+void refreshWatchDayDeferred(void* userData) {
+    (void)userData;
+    RosePlannerContext* context = pendingWatchDayRefresh;
+    pendingWatchDayRefresh = nullptr;
+    if (context == nullptr || !context->watchMode || context->dayPanel == nullptr) return;
+    if (context->view != PlannerView::Day) return;
+    refreshDayPanel(context);
+}
+
+void scheduleWatchDayRefresh(RosePlannerContext* context) {
+    pendingWatchDayRefresh = context;
+    lv_async_call(refreshWatchDayDeferred, nullptr);
+}
+
+void requestDayRefresh(RosePlannerContext* context) {
+    if (context->watchMode) {
+        scheduleWatchDayRefresh(context);
+        return;
+    }
+    refreshDayPanel(context);
 }
 
 void startCaldavSync(RosePlannerContext* context);
@@ -217,6 +266,10 @@ bool isRemoteCalendar(const RosePlannerContext* context, uint32_t calendarId) {
 
 /** New items go to the first visible calendar, or Personal when everything is hidden. */
 uint32_t targetCalendarForNewItems(const RosePlannerContext* context) {
+    if (context->defaultCalendarId != 0) {
+        const PlannerCalendar* preferred = findCalendar(context->data, context->defaultCalendarId);
+        if (preferred != nullptr && preferred->visible) return preferred->id;
+    }
     for (const PlannerCalendar& calendar : context->data.calendars) {
         if (calendar.visible) return calendar.id;
     }
@@ -379,6 +432,7 @@ void resetDayEdit(RosePlannerContext* context) {
     context->dayEdit = DayEditState {};
     context->titleInput = nullptr;
     context->notesInput = nullptr;
+    context->watchEditorPage = 0;
 }
 
 void resetCalendarEdit(RosePlannerContext* context) {
@@ -390,6 +444,10 @@ void resetCalendarEdit(RosePlannerContext* context) {
 }
 
 void refreshAll(RosePlannerContext* context) {
+    if (context->watchMode) {
+        refreshWatchAll(context);
+        return;
+    }
     if (context->toolbar != nullptr) {
         std::string title;
         switch (context->view) {
@@ -469,11 +527,42 @@ void setView(RosePlannerContext* context, PlannerView view) {
         context->shownYear = context->selected.year;
         context->shownMonth = context->selected.month;
     }
+    if (context->watchMode) {
+        context->watchDayPage = 0;
+        context->watchEditorPage = 0;
+        context->watchCalendarsPage = 0;
+        context->watchAccountPage = 0;
+        context->watchOptionsPage = 0;
+    }
     refreshAll(context);
 }
 
 void onToolbarNav(lv_event_t* event) {
     auto* context = static_cast<RosePlannerContext*>(lv_event_get_user_data(event));
+    if (context->watchMode) {
+        // In compact mode the top-left button first backs out of a sub-screen
+        // (account wizard, calendar editor, item editor) before leaving the view.
+        if (context->caldavFormOpen) {
+            if (context->caldavBusy) return;
+            context->caldavFormOpen = false;
+            context->caldavMessage.clear();
+            context->watchAccountPage = 0;
+            resetDayEdit(context);
+            resetCalendarEdit(context);
+            refreshAll(context);
+            return;
+        }
+        if (context->calendarEditOpen) {
+            resetCalendarEdit(context);
+            refreshAll(context);
+            return;
+        }
+        if (context->view == PlannerView::Day && context->dayEdit.active) {
+            resetDayEdit(context);
+            refreshAll(context);
+            return;
+        }
+    }
     if (context->view != PlannerView::Month && context->view != PlannerView::Week) {
         setView(context, context->returnView == PlannerView::Week ? PlannerView::Week : PlannerView::Month);
         return;
@@ -627,6 +716,10 @@ void addMenuItem(RosePlannerContext* context, lv_obj_t* card, int y, const char*
 }
 
 void openViewMenu(RosePlannerContext* context) {
+    if (context->watchMode) {
+        openWatchViewMenu(context);
+        return;
+    }
     if (context->menuScrim != nullptr || context->menuButton == nullptr) return;
     closeQuickAddDialog(context);
     context->menuOpenedAt = lv_tick_get();
@@ -650,13 +743,25 @@ void openViewMenu(RosePlannerContext* context) {
 
     lv_area_t buttonArea {};
     lv_obj_get_coords(context->menuButton, &buttonArea);
-    const int32_t screenWidth = lv_display_get_horizontal_resolution(nullptr);
-    const int32_t screenHeight = lv_display_get_vertical_resolution(nullptr);
+    // Anchor overlays to the app's window content area, not the whole display:
+    // on SDK 0.12 (PR 905) windows can be moved, resized or stacked.
+    lv_area_t area {};
+    lv_obj_t* root = context->board != nullptr ? lv_obj_get_parent(context->board) : nullptr;
+    if (root != nullptr) {
+        lv_obj_get_coords(root, &area);
+    } else {
+        area.x1 = 0;
+        area.y1 = 0;
+        area.x2 = lv_display_get_horizontal_resolution(nullptr) - 1;
+        area.y2 = lv_display_get_vertical_resolution(nullptr) - 1;
+    }
 
     int32_t x = buttonArea.x2 - MENU_WIDTH + 1;
     int32_t y = buttonArea.y2 + 6;
-    x = std::max<int32_t>(8, std::min<int32_t>(x, screenWidth - MENU_WIDTH - 8));
-    if (y + MENU_HEIGHT > screenHeight - 8) y = std::max<int32_t>(8, buttonArea.y1 - MENU_HEIGHT - 6);
+    x = std::max<int32_t>(area.x1 + 8, std::min<int32_t>(x, area.x2 + 1 - MENU_WIDTH - 8));
+    if (y + MENU_HEIGHT > area.y2 - 8 + 1) {
+        y = std::max<int32_t>(area.y1 + 8, buttonArea.y1 - MENU_HEIGHT - 6);
+    }
 
     lv_obj_t* card = lv_obj_create(scrim);
     lv_obj_remove_style_all(card);
@@ -719,6 +824,7 @@ void onCellClicked(lv_event_t* event) {
     context->shownYear = date.year;
     context->shownMonth = date.month;
     resetDayEdit(context);
+    context->watchDayPage = 0;
     // Tapping a day selects it and opens Day view straight away; the overflow
     // menu (or Today / previous / next) leads back to the other views, and the
     // toolbar's back arrow returns to the Month/Week view we came from.
@@ -732,10 +838,13 @@ void onMinuteTimer(lv_timer_t* timer) {
     if (context == nullptr) return;
 
     const PlannerDate now = todayLocal();
-    const int panelNow = board::dayPanelForMinutes(minutesSinceMidnightLocal());
+    const int nowMinutes = minutesSinceMidnightLocal();
+    const int panelNow = board::dayPanelForMinutes(nowMinutes);
+    const int weekHourNow = board::weekHourForMinutes(nowMinutes);
     const bool dateChanged = now != context->today;
     const bool panelChanged = context->view == PlannerView::Day && panelNow != context->nowPanel;
-    if (!dateChanged && !panelChanged) return;
+    const bool weekHourChanged = context->view == PlannerView::Week && weekHourNow != context->weekNowHour;
+    if (!dateChanged && !panelChanged && !weekHourChanged) return;
 
     const bool followingToday = context->selected == context->today &&
         context->shownYear == context->today.year &&
@@ -757,6 +866,10 @@ void onBoardSizeChanged(lv_event_t* event) {
     if (context->refreshing) return;
     if (context->view != PlannerView::Month && context->view != PlannerView::Week) return;
     if (context->cells[board::CELL_COUNT - 1] == nullptr) return;
+    if (context->watchMode) {
+        refreshAll(context);
+        return;
+    }
     refreshAll(context);
 }
 
@@ -764,6 +877,10 @@ void onDayPanelSizeChanged(lv_event_t* event) {
     auto* context = static_cast<RosePlannerContext*>(lv_event_get_user_data(event));
     if (context->refreshing || context->view != PlannerView::Day || context->dayPanel == nullptr) return;
     captureDraft(context);
+    if (context->watchMode) {
+        refreshAll(context);
+        return;
+    }
     refreshDayPanel(context);
 }
 
@@ -771,6 +888,10 @@ void onCalendarsPanelSizeChanged(lv_event_t* event) {
     auto* context = static_cast<RosePlannerContext*>(lv_event_get_user_data(event));
     if (context->refreshing || context->rebuildingCalendars) return;
     if (context->view != PlannerView::Calendars || context->calendarsPanel == nullptr) return;
+    if (context->watchMode) {
+        refreshAll(context);
+        return;
+    }
     refreshCalendarsPanel(context);
 }
 
@@ -778,6 +899,10 @@ void onOptionsPanelSizeChanged(lv_event_t* event) {
     auto* context = static_cast<RosePlannerContext*>(lv_event_get_user_data(event));
     if (context->refreshing || context->rebuildingOptions) return;
     if (context->view != PlannerView::Options || context->optionsPanel == nullptr) return;
+    if (context->watchMode) {
+        refreshAll(context);
+        return;
+    }
     refreshOptionsPanel(context);
 }
 
@@ -846,7 +971,7 @@ void layoutHeader(RosePlannerContext* context, const board::Metrics& metrics) {
 
         lv_obj_t* label = lv_obj_get_child(chip, 0);
         if (label == nullptr) continue;
-        if (week) {
+        if (week && !context->watchMode) {
             char text[24] {};
             snprintf(text, sizeof(text), "%s %d", weekdayShortName(column), columnDate.day);
             lv_label_set_text(label, text);
@@ -1090,6 +1215,24 @@ void drawSquaresNextToLabel(RosePlannerContext* context, lv_obj_t* cell, lv_obj_
     }
 }
 
+/** Compact watch cell markers: up to four 7 px squares along the bottom edge. */
+void drawWatchItemSquares(RosePlannerContext* context, lv_obj_t* cell, const std::vector<const PlannerItem*>& items,
+                          int cellWidth, int cellHeight, bool dimmed) {
+    if (items.empty()) return;
+    constexpr int SIZE = 7;
+    constexpr int GAP = 2;
+    const int x0 = board::DAY_LABEL_X + board::DAY_LABEL_PAD_X;
+    const int available = std::max(SIZE, cellWidth - 2 * x0);
+    const int perRow = std::max(1, (available + GAP) / (SIZE + GAP));
+    const int topY = std::max(board::DAY_LABEL_Y + board::dayRowHeight(static_cast<int>(lvgl_get_text_font_height(FONT_SIZE_SMALL))),
+                              cellHeight - 4 - SIZE);
+    const int count = std::min(static_cast<int>(items.size()), perRow);
+    for (int index = 0; index < count; ++index) {
+        createItemSquare(context, cell, *items[static_cast<size_t>(index)], x0 + index * (SIZE + GAP), topY, SIZE,
+                         dimmed);
+    }
+}
+
 void populateMonthCell(RosePlannerContext* context, int index, const board::Metrics& metrics, int smallFontHeight,
                        const lv_font_t* smallFont) {
     lv_obj_t* cell = context->cells[index];
@@ -1128,6 +1271,10 @@ void populateMonthCell(RosePlannerContext* context, int index, const board::Metr
         if (isCalendarVisible(context, item.calendarId)) items.push_back(&item);
     }
     const int itemCount = static_cast<int>(items.size());
+    if (context->watchMode) {
+        drawWatchItemSquares(context, cell, items, metrics.cellWidth, metrics.cellHeight, !inMonth);
+        return;
+    }
     const int barWidth = metrics.cellWidth - 2 * board::CELL_PAD_X;
     const int barHeight = board::barHeight(smallFontHeight);
     const bool canDrawBars = barWidth > 24 && barHeight > 0;
@@ -1157,25 +1304,89 @@ void populateMonthCell(RosePlannerContext* context, int index, const board::Metr
 }
 
 void populateWeekCell(RosePlannerContext* context, int index, const board::Metrics& metrics, int smallFontHeight,
-                      const lv_font_t* smallFont) {
+                      const lv_font_t* smallFont, int nowMinutes) {
     lv_obj_t* cell = context->cells[index];
     if (cell == nullptr) return;
     lv_obj_clean(cell);
 
     const int slot = index / board::COLUMNS;
     const PlannerDate date = context->cellDates[index];
+    const bool isNowCell = date == context->today && slot == board::weekSlotForMinutes(nowMinutes);
 
     // Each box is labelled with its four-hour range instead of a day number;
     // the weekday and date already sit in the column header.
     lv_obj_t* slotLabel = lv_label_create(cell);
-    lv_label_set_text(slotLabel, board::weekSlotLabel(slot));
+    char slotText[16] {};
+    if (context->watchMode) {
+        // A two-digit slot start fits a watch cell; the full 4-hour range does
+        // not. Keep the squares at the bottom, slot label at the top-left.
+        snprintf(slotText, sizeof(slotText), "%02d", slot * 4);
+        lv_obj_set_style_pad_hor(slotLabel, 3, LV_PART_MAIN);
+        lv_obj_set_style_radius(slotLabel, 0, LV_PART_MAIN);
+        lv_obj_set_pos(slotLabel, board::DAY_LABEL_X + 1, board::DAY_LABEL_Y);
+    } else {
+        snprintf(slotText, sizeof(slotText), "%s", board::weekSlotLabel(slot));
+        lv_obj_set_pos(slotLabel, board::DAY_LABEL_X + board::DAY_LABEL_PAD_X,
+                       board::DAY_LABEL_Y + board::DAY_LABEL_PAD_Y);
+    }
+    lv_label_set_text(slotLabel, slotText);
     lv_obj_set_style_text_font(slotLabel, smallFont, LV_PART_MAIN);
     lv_obj_set_style_text_color(slotLabel, context->surfaces.ink, LV_PART_MAIN);
     lv_obj_set_style_text_opa(slotLabel, OPA_WEEK_ROW_LABEL, LV_PART_MAIN);
-    lv_obj_set_pos(slotLabel, board::DAY_LABEL_X + board::DAY_LABEL_PAD_X, board::DAY_LABEL_Y + board::DAY_LABEL_PAD_Y);
+
+    if (isNowCell && context->watchMode) {
+        // The outline plus a primary-filled slot label marks the current
+        // four-hour block without a 76 px HH:00 badge that cannot fit.
+        lv_obj_set_style_border_width(cell, 2, LV_PART_MAIN);
+        lv_obj_set_style_border_color(cell, context->surfaces.primary, LV_PART_MAIN);
+        lv_obj_set_style_border_opa(cell, OPA_FULL, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(slotLabel, context->surfaces.primary, LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(slotLabel, OPA_FULL, LV_PART_MAIN);
+        lv_obj_set_style_text_color(slotLabel, inkOn(context->surfaces.primary), LV_PART_MAIN);
+        lv_obj_set_style_text_opa(slotLabel, OPA_FULL, LV_PART_MAIN);
+    } else if (isNowCell) {
+        // Week view marks today's current four-hour block: primary outline and
+        // a compact current-hour badge in the top-right corner of the cell.
+        constexpr int NOW_BADGE_W = 76;
+        constexpr int NOW_BADGE_PAD = 5;
+        const int hour = board::weekHourForMinutes(nowMinutes);
+        char nowText[16] {};
+        snprintf(nowText, sizeof(nowText), "%02d:00", hour);
+        lv_obj_set_style_border_width(cell, 2, LV_PART_MAIN);
+        lv_obj_set_style_border_color(cell, context->surfaces.primary, LV_PART_MAIN);
+        lv_obj_set_style_border_opa(cell, OPA_FULL, LV_PART_MAIN);
+        lv_obj_update_layout(cell);
+        int badgeHeight = lv_obj_get_height(slotLabel);
+        if (badgeHeight <= 0) badgeHeight = smallFontHeight;
+        lv_obj_t* badge = lv_obj_create(cell);
+        lv_obj_remove_style_all(badge);
+        lv_obj_set_clickable(badge, false);
+        lv_obj_set_scrollable(badge, false);
+        lv_obj_set_pos(badge, metrics.cellWidth - 6 - NOW_BADGE_W,
+                       board::DAY_LABEL_Y + board::DAY_LABEL_PAD_Y);
+        lv_obj_set_size(badge, NOW_BADGE_W, badgeHeight);
+        lv_obj_set_style_radius(badge, 0, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(badge, context->surfaces.primary, LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(badge, OPA_FULL, LV_PART_MAIN);
+        lv_obj_t* nowLabel = lv_label_create(badge);
+        lv_label_set_text(nowLabel, nowText);
+        lv_obj_set_style_text_font(nowLabel, smallFont, LV_PART_MAIN);
+        lv_obj_set_style_text_color(nowLabel, inkOn(context->surfaces.primary), LV_PART_MAIN);
+        lv_obj_set_style_text_opa(nowLabel, OPA_FULL, LV_PART_MAIN);
+        lv_obj_set_style_pad_hor(nowLabel, NOW_BADGE_PAD, LV_PART_MAIN);
+        lv_obj_center(nowLabel);
+    }
 
     const std::vector<PlannerItem> items = weekSlotItems(context, date, slot);
     if (items.empty()) return;
+
+    if (context->watchMode) {
+        std::vector<const PlannerItem*> pointers;
+        pointers.reserve(items.size());
+        for (const PlannerItem& item : items) pointers.push_back(&item);
+        drawWatchItemSquares(context, cell, pointers, metrics.cellWidth, metrics.cellHeight, false);
+        return;
+    }
 
     const int itemCount = static_cast<int>(items.size());
     const int barWidth = metrics.cellWidth - 2 * board::CELL_PAD_X;
@@ -1188,7 +1399,11 @@ void populateWeekCell(RosePlannerContext* context, int index, const board::Metri
     const bool squaresOnly = board::cellUsesSquares(itemCount, capacity);
     if (squaresOnly) {
         const int labelTop = board::DAY_LABEL_Y + board::DAY_LABEL_PAD_Y;
-        const int topY = labelTop + (smallFontHeight - SQUARE_SIZE) / 2;
+        // The current-hour badge occupies the top-right corner, so squares in
+        // that one cell start below the label row rather than beside it.
+        const int topY = isNowCell ? std::max(labelTop + (smallFontHeight - SQUARE_SIZE) / 2,
+                                              board::firstBarY(smallFontHeight))
+                                   : labelTop + (smallFontHeight - SQUARE_SIZE) / 2;
         drawSquaresNextToLabel(context, cell, slotLabel, metrics, itemCount, topY, false,
                                [&items](int itemIndex) -> const PlannerItem& {
                                    return items[static_cast<size_t>(itemIndex)];
@@ -1215,6 +1430,8 @@ void populateBoard(RosePlannerContext* context) {
     const lv_font_t* smallFont = lvgl_get_text_font(FONT_SIZE_SMALL);
     const board::Metrics metrics = board::computeMetrics(width, height, smallFontHeight);
     const bool week = context->view == PlannerView::Week;
+    const int nowMinutes = minutesSinceMidnightLocal();
+    if (week) context->weekNowHour = board::weekHourForMinutes(nowMinutes);
 
     if (week) {
         const PlannerDate start = weekStartFor(context->selected);
@@ -1242,7 +1459,7 @@ void populateBoard(RosePlannerContext* context) {
         applyCellState(context, cell, column, date == context->selected);
 
         if (week) {
-            populateWeekCell(context, index, metrics, smallFontHeight, smallFont);
+            populateWeekCell(context, index, metrics, smallFontHeight, smallFont, nowMinutes);
         } else {
             populateMonthCell(context, index, metrics, smallFontHeight, smallFont);
         }
@@ -1337,6 +1554,151 @@ void closeQuickAddDialog(RosePlannerContext* context) {
     context->quickAddDialogInput = nullptr;
 }
 
+// ---------------------------------------------------------------------------
+// Sync status dialog (shared by Tab5 and watch, built on lv_layer_top)
+// ---------------------------------------------------------------------------
+
+std::string syncDialogStatusText(const RosePlannerContext* context) {
+    return context->syncStatus.empty() ? "No sync status yet" : context->syncStatus;
+}
+
+void closeSyncDialog(RosePlannerContext* context) {
+    if (context == nullptr) return;
+    if (context->syncDialogScrim != nullptr) {
+        lv_obj_delete(context->syncDialogScrim);
+    }
+    context->syncDialogScrim = nullptr;
+    context->syncDialogStatusLabel = nullptr;
+    context->syncDialogSyncButton = nullptr;
+}
+
+void updateSyncDialog(RosePlannerContext* context) {
+    if (context == nullptr || context->syncDialogScrim == nullptr) return;
+    if (context->syncDialogStatusLabel != nullptr) {
+        lv_label_set_text(context->syncDialogStatusLabel, syncDialogStatusText(context).c_str());
+    }
+    if (context->syncDialogSyncButton != nullptr) {
+        lv_obj_t* label = lv_obj_get_child(context->syncDialogSyncButton, 0);
+        if (label != nullptr) lv_label_set_text(label, context->caldavBusy ? "Syncing..." : "Sync now");
+    }
+}
+
+void onSyncDialogScrimClicked(lv_event_t* event) {
+    auto* context = static_cast<RosePlannerContext*>(lv_event_get_user_data(event));
+    if (context == nullptr) return;
+    if (lv_tick_elaps(context->syncDialogOpenedAt) < 180) return;
+    closeSyncDialog(context);
+}
+
+void onSyncDialogCloseClicked(lv_event_t* event) {
+    closeSyncDialog(static_cast<RosePlannerContext*>(lv_event_get_user_data(event)));
+}
+
+void onSyncDialogSyncClicked(lv_event_t* event) {
+    auto* context = static_cast<RosePlannerContext*>(lv_event_get_user_data(event));
+    if (context == nullptr) return;
+    if (!context->caldavBusy) {
+        startCaldavSync(context);
+        scheduleCalendarsRefresh(context);
+    }
+    updateSyncDialog(context);
+}
+
+void openSyncDialog(RosePlannerContext* context) {
+    if (context == nullptr) return;
+    if (context->watchMode) {
+        openWatchSyncDialog(context);
+        return;
+    }
+    if (context->syncDialogScrim != nullptr) {
+        updateSyncDialog(context);
+        return;
+    }
+    closeViewMenu(context);
+    closeQuickAddDialog(context);
+
+    const lv_font_t* smallFont = lvgl_get_text_font(FONT_SIZE_SMALL);
+    const lv_font_t* defaultFont = lvgl_get_text_font(FONT_SIZE_DEFAULT);
+    const lv_color_t ink = context->surfaces.ink;
+    const lv_color_t primary = context->surfaces.primary;
+
+    // Center in the app's window content area: under SDK 0.12 (PR 905) a
+    // window can be smaller than the display and can move or resize.
+    lv_area_t area {};
+    lv_obj_t* root = context->board != nullptr ? lv_obj_get_parent(context->board) : nullptr;
+    if (root != nullptr) {
+        lv_obj_get_coords(root, &area);
+    } else {
+        area.x1 = 0;
+        area.y1 = 0;
+        area.x2 = lv_display_get_horizontal_resolution(nullptr) - 1;
+        area.y2 = lv_display_get_vertical_resolution(nullptr) - 1;
+    }
+    const int areaW = static_cast<int>(area.x2 - area.x1 + 1);
+    const int areaH = static_cast<int>(area.y2 - area.y1 + 1);
+    const int cardW = std::min(560, areaW - 48);
+    const int cardH = 224;
+    const int cardX = static_cast<int>(area.x1) + (areaW - cardW) / 2;
+    int cardY = static_cast<int>(area.y1) + (areaH - cardH) / 2;
+    if (cardY + cardH > area.y2 - 8 + 1) cardY = std::max<int32_t>(area.y1 + 8, area.y2 - 8 - cardH + 1);
+
+    lv_obj_t* scrim = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(scrim);
+    lv_obj_set_pos(scrim, 0, 0);
+    lv_obj_set_size(scrim, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_clickable(scrim, true);
+    lv_obj_set_scrollable(scrim, false);
+    lv_obj_set_style_bg_color(scrim, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(scrim, 64, LV_PART_MAIN);
+    lv_obj_add_event_cb(scrim, onSyncDialogScrimClicked, LV_EVENT_CLICKED, context);
+    context->syncDialogScrim = scrim;
+    context->syncDialogOpenedAt = lv_tick_get();
+
+    lv_obj_t* card = lv_obj_create(scrim);
+    lv_obj_remove_style_all(card);
+    lv_obj_set_clickable(card, true);
+    lv_obj_set_scrollable(card, false);
+    lv_obj_set_pos(card, cardX, cardY);
+    lv_obj_set_size(card, cardW, cardH);
+    lv_obj_set_style_radius(card, 0, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(card, context->surfaces.weekdayCell, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(card, OPA_FULL, LV_PART_MAIN);
+    lv_obj_set_style_border_width(card, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(card, ink, LV_PART_MAIN);
+    lv_obj_set_style_border_opa(card, 40, LV_PART_MAIN);
+    lv_obj_set_style_shadow_width(card, 28, LV_PART_MAIN);
+    lv_obj_set_style_shadow_offset_y(card, 8, LV_PART_MAIN);
+    lv_obj_set_style_shadow_color(card, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_shadow_opa(card, 140, LV_PART_MAIN);
+
+    createDayLabel(card, "Sync status", 20, 14, 0, 0, defaultFont, ink, OPA_FULL);
+
+    lv_obj_t* statusBox = createDayBox(card, 20, 56, cardW - 40, 100);
+    lv_obj_set_style_bg_color(statusBox, context->surfaces.nightCell, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(statusBox, OPA_FULL, LV_PART_MAIN);
+    lv_obj_set_style_border_width(statusBox, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(statusBox, ink, LV_PART_MAIN);
+    lv_obj_set_style_border_opa(statusBox, 45, LV_PART_MAIN);
+    lv_obj_set_scrollable(statusBox, true);
+    lv_obj_set_scroll_dir(statusBox, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(statusBox, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_t* statusLabel = createDayLabel(statusBox, syncDialogStatusText(context).c_str(), 10, 10,
+                                           cardW - 40 - 28, 0, smallFont, ink, OPA_FULL);
+    lv_label_set_long_mode(statusLabel, LV_LABEL_LONG_MODE_WRAP);
+    context->syncDialogStatusLabel = statusLabel;
+
+    constexpr int SYNC_W = 132;
+    constexpr int CLOSE_W = 100;
+    constexpr int BTN_H = 44;
+    const int buttonY = cardH - 16 - BTN_H;
+    const int syncX = cardW - 20 - SYNC_W;
+    context->syncDialogSyncButton =
+        createDayButton(card, context->caldavBusy ? "Syncing..." : "Sync now", syncX, buttonY, SYNC_W, BTN_H, primary,
+                        inkOn(primary), ink, 0, defaultFont, onSyncDialogSyncClicked, context);
+    createDayButton(card, "Close", syncX - 8 - CLOSE_W, buttonY, CLOSE_W, BTN_H, context->surfaces.nightCell, ink, ink,
+                    55, defaultFont, onSyncDialogCloseClicked, context);
+}
+
 void onQuickAddScrimClicked(lv_event_t* event) {
     auto* context = static_cast<RosePlannerContext*>(lv_event_get_user_data(event));
     if (lv_tick_elaps(context->quickAddOpenedAt) < 180) return;
@@ -1351,6 +1713,10 @@ void onQuickAddDialogCancel(lv_event_t* event) {
 }
 
 void openQuickAddDialog(RosePlannerContext* context) {
+    if (context->watchMode) {
+        openWatchQuickAddDialog(context);
+        return;
+    }
     if (context->quickAddScrim != nullptr) return;
     closeViewMenu(context);
 
@@ -1359,12 +1725,25 @@ void openQuickAddDialog(RosePlannerContext* context) {
     const lv_color_t ink = context->surfaces.ink;
     const lv_color_t primary = context->surfaces.primary;
 
-    const int screenW = static_cast<int>(lv_display_get_horizontal_resolution(nullptr));
-    const int screenH = static_cast<int>(lv_display_get_vertical_resolution(nullptr));
-    const int cardW = std::min(700, screenW - 48);
+    // Center in the app's window content area: under SDK 0.12 (PR 905) a
+    // window can be smaller than the display and can move or resize.
+    lv_area_t area {};
+    lv_obj_t* root = context->board != nullptr ? lv_obj_get_parent(context->board) : nullptr;
+    if (root != nullptr) {
+        lv_obj_get_coords(root, &area);
+    } else {
+        area.x1 = 0;
+        area.y1 = 0;
+        area.x2 = lv_display_get_horizontal_resolution(nullptr) - 1;
+        area.y2 = lv_display_get_vertical_resolution(nullptr) - 1;
+    }
+    const int areaW = static_cast<int>(area.x2 - area.x1 + 1);
+    const int areaH = static_cast<int>(area.y2 - area.y1 + 1);
+    const int cardW = std::min(700, areaW - 48);
     const int cardH = 208;
-    const int cardX = (screenW - cardW) / 2;
-    const int cardY = std::max(24, (screenH - cardH) / 2 - 80);
+    const int cardX = static_cast<int>(area.x1) + (areaW - cardW) / 2;
+    int cardY = static_cast<int>(area.y1) + std::max(8, (areaH - cardH) / 2 - 80);
+    if (cardY + cardH > area.y2 - 8 + 1) cardY = std::max<int32_t>(area.y1 + 8, area.y2 - 8 - cardH + 1);
 
     lv_obj_t* scrim = lv_obj_create(lv_layer_top());
     lv_obj_remove_style_all(scrim);
@@ -1458,7 +1837,7 @@ void applyQuickAddResult(RosePlannerContext* context, const QuickAddResult& resu
         // The phrase named another day: follow it so the new item is visible.
         moveSelectedTo(context, target);
     } else {
-        refreshDayPanel(context);
+        requestDayRefresh(context);
     }
 }
 
@@ -1947,28 +2326,22 @@ void buildDayEditor(RosePlannerContext* context, int rightW, int innerH, int rig
     addFieldLabel(form, "Calendar", y + 5, editorInk);
     const PlannerCalendar* currentCalendar = findCalendar(context->data, draft.calendarId);
     const std::string calendarName = currentCalendar != nullptr ? currentCalendar->name : "Personal";
-    if (edit.isNew) {
-        constexpr int CAL_STEP_W = 42;
-        constexpr int CAL_H = 40;
-        constexpr int CAL_LABEL_W = 380;
-        lv_obj_t* calPrev = createDayButton(form, LVGL_ICON_SHARED_KEYBOARD_ARROW_LEFT, CONTROL_X, y, CAL_STEP_W, CAL_H,
-                                            context->surfaces.weekdayCell, ink, ink, 55,
-                                            lvgl_get_shared_icon_default_font(), onEditorCalendarStep, context);
-        lv_obj_set_user_data(calPrev, reinterpret_cast<void*>(static_cast<uintptr_t>(1)));
-        lv_obj_t* calLabel = createDayLabel(form, calendarName.c_str(), CONTROL_X + CAL_STEP_W + 6, y + 5, CAL_LABEL_W, 30,
-                                            smallFont, editorInk, OPA_FULL);
-        lv_label_set_long_mode(calLabel, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_set_style_text_align(calLabel, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-        lv_obj_t* calNext = createDayButton(form, LVGL_ICON_SHARED_KEYBOARD_ARROW_RIGHT,
-                                            CONTROL_X + CAL_STEP_W + 6 + CAL_LABEL_W + 6, y, CAL_STEP_W, CAL_H,
-                                            context->surfaces.weekdayCell, ink, ink, 55,
-                                            lvgl_get_shared_icon_default_font(), onEditorCalendarStep, context);
-        lv_obj_set_user_data(calNext, reinterpret_cast<void*>(static_cast<uintptr_t>(2)));
-    } else {
-        lv_obj_t* calLabel = createDayLabel(form, calendarName.c_str(), CONTROL_X + 4, y + 5, controlW - 8, 30,
-                                            smallFont, editorInk, OPA_FULL);
-        lv_label_set_long_mode(calLabel, LV_LABEL_LONG_MODE_DOTS);
-    }
+    constexpr int CAL_STEP_W = 42;
+    constexpr int CAL_H = 40;
+    constexpr int CAL_LABEL_W = 380;
+    lv_obj_t* calPrev = createDayButton(form, LVGL_ICON_SHARED_KEYBOARD_ARROW_LEFT, CONTROL_X, y, CAL_STEP_W, CAL_H,
+                                        context->surfaces.weekdayCell, ink, ink, 55,
+                                        lvgl_get_shared_icon_default_font(), onEditorCalendarStep, context);
+    lv_obj_set_user_data(calPrev, reinterpret_cast<void*>(static_cast<uintptr_t>(1)));
+    lv_obj_t* calLabel = createDayLabel(form, calendarName.c_str(), CONTROL_X + CAL_STEP_W + 6, y + 5, CAL_LABEL_W, 30,
+                                        smallFont, editorInk, OPA_FULL);
+    lv_label_set_long_mode(calLabel, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_align(calLabel, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_t* calNext = createDayButton(form, LVGL_ICON_SHARED_KEYBOARD_ARROW_RIGHT,
+                                        CONTROL_X + CAL_STEP_W + 6 + CAL_LABEL_W + 6, y, CAL_STEP_W, CAL_H,
+                                        context->surfaces.weekdayCell, ink, ink, 55,
+                                        lvgl_get_shared_icon_default_font(), onEditorCalendarStep, context);
+    lv_obj_set_user_data(calNext, reinterpret_cast<void*>(static_cast<uintptr_t>(2)));
     y += 40 + 8;
 
     if (draft.kind != PlannerItemKind::Note) {
@@ -2092,7 +2465,8 @@ void onDayRowClicked(lv_event_t* event) {
     context->dayEdit.isNew = false;
     context->dayEdit.index = static_cast<int>(index);
     context->dayEdit.draft = items[index];
-    refreshDayPanel(context);
+    context->watchEditorPage = 0;
+    requestDayRefresh(context);
 }
 
 void onAddItemClicked(lv_event_t* event) {
@@ -2106,13 +2480,14 @@ void onAddItemClicked(lv_event_t* event) {
     context->dayEdit.draft.color = 0;
     context->dayEdit.draft.startMinutes = 9 * 60;
     context->dayEdit.draft.calendarId = targetCalendarForNewItems(context);
-    refreshDayPanel(context);
+    context->watchEditorPage = 0;
+    requestDayRefresh(context);
 }
 
 void onEditorCancel(lv_event_t* event) {
     auto* context = static_cast<RosePlannerContext*>(lv_event_get_user_data(event));
     resetDayEdit(context);
-    refreshDayPanel(context);
+    requestDayRefresh(context);
 }
 
 void onEditorDelete(lv_event_t* event) {
@@ -2136,7 +2511,7 @@ void onEditorDelete(lv_event_t* event) {
         }
     }
     resetDayEdit(context);
-    refreshDayPanel(context);
+    requestDayRefresh(context);
 }
 
 void onEditorSave(lv_event_t* event) {
@@ -2176,18 +2551,38 @@ void onEditorSave(lv_event_t* event) {
         items.push_back(edit.draft);
     } else if (edit.index >= 0 && edit.index < static_cast<int>(items.size())) {
         PlannerItem& existing = items[static_cast<size_t>(edit.index)];
+        const bool calendarChanged = existing.calendarId != edit.draft.calendarId;
+        if (calendarChanged && !existing.uid.empty()) {
+            // Moving a synced item to another calendar deletes it from the old
+            // remote calendar; the copy in the new calendar starts with fresh
+            // sync metadata and uploads on the next sync if it is remote.
+            PlannerTombstone tombstone;
+            tombstone.dateKey = dateKey(context->selected);
+            tombstone.calendarId = existing.calendarId;
+            tombstone.uid = existing.uid;
+            tombstone.etag = existing.etag;
+            context->data.tombstones.push_back(std::move(tombstone));
+        }
+        if (calendarChanged) {
+            edit.draft.uid.clear();
+            edit.draft.etag.clear();
+            edit.draft.syncedModified = 0;
+            edit.draft.remoteModified = 0;
+        }
         edit.draft.id = existing.id != 0 ? existing.id : allocateItemId(context);
         edit.draft.created = existing.created != 0 ? existing.created : now;
         edit.draft.modified = now;
         // Uploaded items and items in a remote calendar are marked dirty so the
-        // next sync plan pushes the edit. Local-only items stay clean.
-        if (!edit.draft.uid.empty() || remote) edit.draft.dirty = true;
+        // next sync plan pushes the edit. Local-only items stay clean; a moved
+        // item is dirty only when its new calendar is remote.
+        if (calendarChanged) edit.draft.dirty = remote;
+        else if (!edit.draft.uid.empty() || remote) edit.draft.dirty = true;
         existing = edit.draft;
     }
     normalizeOrder(items);
     resetDayEdit(context);
     persistItems(context);
-    refreshDayPanel(context);
+    requestDayRefresh(context);
 }
 
 void onEditorTypeClicked(lv_event_t* event) {
@@ -2213,14 +2608,14 @@ void onEditorTypeClicked(lv_event_t* event) {
             if (draft.color >= ROSE_SWATCH_COUNT) draft.color = 0;
         }
     }
-    refreshDayPanel(context);
+    requestDayRefresh(context);
 }
 
 void onEditorCalendarStep(lv_event_t* event) {
     auto* context = static_cast<RosePlannerContext*>(lv_event_get_user_data(event));
     auto* button = static_cast<lv_obj_t*>(lv_event_get_current_target(event));
     const auto raw = reinterpret_cast<uintptr_t>(lv_obj_get_user_data(button));
-    if (!context->dayEdit.active || !context->dayEdit.isNew) return;
+    if (!context->dayEdit.active) return;
     const bool backwards = raw == 1;
 
     captureDraft(context);
@@ -2240,7 +2635,7 @@ void onEditorCalendarStep(lv_event_t* event) {
     const int count = static_cast<int>(selectable.size());
     index = backwards ? (index - 1 + count) % count : (index + 1) % count;
     draft.calendarId = selectable[static_cast<size_t>(index)];
-    refreshDayPanel(context);
+    requestDayRefresh(context);
 }
 
 void onEditorTimeStep(lv_event_t* event) {
@@ -2259,7 +2654,7 @@ void onEditorTimeStep(lv_event_t* event) {
         start %= 24 * 60;
         if (start < 0) start += 24 * 60;
     }
-    refreshDayPanel(context);
+    requestDayRefresh(context);
 }
 
 void onEditorColorClicked(lv_event_t* event) {
@@ -2270,7 +2665,7 @@ void onEditorColorClicked(lv_event_t* event) {
     if (context->dayEdit.draft.kind == PlannerItemKind::Note) return;
     captureDraft(context);
     context->dayEdit.draft.color = static_cast<uint8_t>(raw - 1);
-    refreshDayPanel(context);
+    requestDayRefresh(context);
 }
 
 void onEditorReminderClicked(lv_event_t* event) {
@@ -2281,7 +2676,7 @@ void onEditorReminderClicked(lv_event_t* event) {
     if (context->dayEdit.draft.kind != PlannerItemKind::Event) return;
     captureDraft(context);
     context->dayEdit.draft.reminderMinutes = REMINDER_PRESETS[raw - 1];
-    refreshDayPanel(context);
+    requestDayRefresh(context);
 }
 
 void onEditorDoneToggled(lv_event_t* event) {
@@ -2289,7 +2684,7 @@ void onEditorDoneToggled(lv_event_t* event) {
     if (!context->dayEdit.active || context->dayEdit.draft.kind != PlannerItemKind::Task) return;
     captureDraft(context);
     context->dayEdit.draft.done = !context->dayEdit.draft.done;
-    refreshDayPanel(context);
+    requestDayRefresh(context);
 }
 
 void onQuickAddSubmit(lv_event_t* event) {
@@ -2306,6 +2701,10 @@ void refreshDayPanel(RosePlannerContext* context) {
     if (context->dayPanel == nullptr) return;
     const int32_t width = lv_obj_get_width(context->dayPanel);
     const int32_t height = lv_obj_get_height(context->dayPanel);
+    if (context->watchMode) {
+        if (width > 0 && height > 0) buildWatchDayPanel(context, width, height);
+        return;
+    }
     if (width < 360 || height < 240) return;
 
     releaseKeyboard();
@@ -2353,6 +2752,7 @@ void loadDayWindowOptions(RosePlannerContext* context) {
     context->defaultWeekView = false;
     context->bandedColumns = false;
     context->weekNumberTitle = false;
+    context->defaultCalendarId = 0;
     const std::string path = caldavSettingsPath(context);
     if (path.empty()) return;
     Preferences* preferences = preferences_open(path.c_str());
@@ -2362,6 +2762,7 @@ void loadDayWindowOptions(RosePlannerContext* context) {
     char viewText[16] {};
     char bandedText[16] {};
     char weekNumberText[16] {};
+    char defaultCalendarText[16] {};
     if (preferences_opt_string(preferences, DAY_START_SETTING, startText, sizeof(startText)) == ERROR_NONE) {
         context->dayStartMinutes = parseSettingInt(startText, DAY_WINDOW_DEFAULT_START);
     }
@@ -2376,6 +2777,10 @@ void loadDayWindowOptions(RosePlannerContext* context) {
     }
     if (preferences_opt_string(preferences, WEEK_NUMBER_SETTING, weekNumberText, sizeof(weekNumberText)) == ERROR_NONE) {
         context->weekNumberTitle = std::string(weekNumberText) == "1" || std::string(weekNumberText) == "true";
+    }
+    if (preferences_opt_string(preferences, DEFAULT_CALENDAR_SETTING, defaultCalendarText, sizeof(defaultCalendarText)) == ERROR_NONE) {
+        const int id = parseSettingInt(defaultCalendarText, 0);
+        context->defaultCalendarId = id > 0 ? static_cast<uint32_t>(id) : 0;
     }
     preferences_close(preferences);
     normalizeDayWindow(context->dayStartMinutes, context->dayEndMinutes);
@@ -2417,6 +2822,16 @@ void saveWeekNumberOption(RosePlannerContext* context) {
     Preferences* preferences = preferences_open(path.c_str());
     if (preferences == nullptr) return;
     preferences_put_string(preferences, WEEK_NUMBER_SETTING, context->weekNumberTitle ? "1" : "0");
+    preferences_close(preferences);
+}
+
+void saveDefaultCalendarOption(RosePlannerContext* context) {
+    const std::string path = caldavSettingsPath(context);
+    if (path.empty()) return;
+    Preferences* preferences = preferences_open(path.c_str());
+    if (preferences == nullptr) return;
+    const std::string value = std::to_string(context->defaultCalendarId);
+    preferences_put_string(preferences, DEFAULT_CALENDAR_SETTING, value.c_str());
     preferences_close(preferences);
 }
 
@@ -2503,6 +2918,37 @@ void saveAccountPassword(RosePlannerContext* context, uint32_t accountId, const 
     preferences_close(preferences);
 }
 
+std::string caldavProviderKey(uint32_t accountId) {
+    return "caldav_account_" + std::to_string(accountId) + "_provider";
+}
+
+void saveAccountProvider(RosePlannerContext* context, uint32_t accountId, int provider) {
+    const std::string path = caldavSettingsPath(context);
+    if (path.empty()) return;
+    Preferences* preferences = preferences_open(path.c_str());
+    if (preferences == nullptr) return;
+    const char* value = provider == 1 ? "parden" : (provider == 2 ? "ics" : "custom");
+    preferences_put_string(preferences, caldavProviderKey(accountId).c_str(), value);
+    preferences_close(preferences);
+}
+
+/** 0 = Custom CalDAV, 1 = PARDEN, 2 = HTTPS .ics subscription. */
+int loadAccountProvider(RosePlannerContext* context, uint32_t accountId) {
+    const std::string path = caldavSettingsPath(context);
+    if (path.empty()) return 0;
+    Preferences* preferences = preferences_open(path.c_str());
+    if (preferences == nullptr) return 0;
+    char value[16] {};
+    int provider = 0;
+    if (preferences_opt_string(preferences, caldavProviderKey(accountId).c_str(), value, sizeof(value)) == ERROR_NONE) {
+        const std::string text(value);
+        if (text == "parden") provider = 1;
+        else if (text == "ics") provider = 2;
+    }
+    preferences_close(preferences);
+    return provider;
+}
+
 std::string hostFromUrl(const std::string& url) {
     const size_t scheme = url.find("://");
     const size_t start = scheme == std::string::npos ? 0 : scheme + 3;
@@ -2529,15 +2975,20 @@ void buildCaldavAccountForm(RosePlannerContext* context, int width, int height) 
     const int contentW = width - 2 * PANEL_PAD;
     const int panelH = height - 2 * PANEL_PAD;
     const bool busy = context->caldavBusy;
+    const bool parden = context->caldavDraftProvider == 1;
+    const bool ics = context->caldavDraftProvider == 2;
 
-    createDayLabel(context->calendarsPanel, "CalDAV account", PANEL_PAD, PANEL_PAD, 0, 0, defaultFont, ink, OPA_FULL);
+    createDayLabel(context->calendarsPanel, ics ? "ICS subscription" : "CalDAV account", PANEL_PAD, PANEL_PAD, 0, 0,
+                   defaultFont, ink, OPA_FULL);
 
     constexpr int CANCEL_W = 96;
     constexpr int CONNECT_W = 156;
     constexpr int BUTTON_H = 44;
     const int connectX = PANEL_PAD + contentW - CONNECT_W;
-    createDayButton(context->calendarsPanel, busy ? "Connecting..." : "Connect", connectX, PANEL_PAD - 2, CONNECT_W,
-                    BUTTON_H, primary, inkOn(primary), ink, 0, defaultFont, onCaldavConnectClicked, context);
+    createDayButton(context->calendarsPanel,
+                    busy ? (ics ? "Subscribing..." : "Connecting...") : (ics ? "Subscribe" : "Connect"),
+                    connectX, PANEL_PAD - 2, CONNECT_W, BUTTON_H, primary, inkOn(primary), ink, 0, defaultFont,
+                    onCaldavConnectClicked, context);
     createDayButton(context->calendarsPanel, "Cancel", connectX - 8 - CANCEL_W, PANEL_PAD - 2, CANCEL_W, BUTTON_H,
                     context->surfaces.weekdayCell, ink, ink, 55, defaultFont, onCaldavCancelClicked, context);
 
@@ -2548,37 +2999,67 @@ void buildCaldavAccountForm(RosePlannerContext* context, int width, int height) 
     constexpr int FIELD_X = 18;
     const int fieldW = contentW - 2 * FIELD_X;
 
-    createDayLabel(box, "Server URL", FIELD_X, 12, 0, 0, smallFont, ink, 205);
-    context->caldavUrlInput = createDayTextArea(context, box, FIELD_X, 36, fieldW, 44, true,
-                                                "https://your-server.example", 200);
+    // Provider preset: all resulting fields stay editable and are saved in the
+    // account settings; PARDEN is just the cloudflared SSOT endpoint preset.
+    createDayLabel(box, "Provider", FIELD_X, 12, 0, 0, smallFont, ink, 205);
+    constexpr int PROVIDER_X = 96;
+    constexpr int PROVIDER_W = 124;
+    constexpr int PROVIDER_H = 38;
+    const bool custom = !parden && !ics;
+    createDayButton(box, "PARDEN", PROVIDER_X, 1, PROVIDER_W, PROVIDER_H,
+                    parden ? primary : context->surfaces.nightCell, parden ? inkOn(primary) : ink, ink,
+                    parden ? 0 : 55, smallFont, onCaldavPardenClicked, context);
+    createDayButton(box, "Custom", PROVIDER_X + PROVIDER_W + 8, 1, PROVIDER_W, PROVIDER_H,
+                    custom ? primary : context->surfaces.nightCell, custom ? inkOn(primary) : ink, ink,
+                    custom ? 0 : 55, smallFont, onCaldavCustomClicked, context);
+    createDayButton(box, "ICS", PROVIDER_X + 2 * (PROVIDER_W + 8), 1, PROVIDER_W, PROVIDER_H,
+                    ics ? primary : context->surfaces.nightCell, ics ? inkOn(primary) : ink, ink,
+                    ics ? 0 : 55, smallFont, onCaldavIcsClicked, context);
+
+    createDayLabel(box, ics ? "ICS URL" : "Server URL", FIELD_X, 56, 0, 0, smallFont, ink, 205);
+    context->caldavUrlInput = createDayTextArea(context, box, FIELD_X, 80, fieldW, 44, true,
+                                                ics ? "https://example.com/calendar.ics"
+                                                    : (parden ? PARDEN_CALDAV_SERVER : "https://your-server.example"), 400);
     lv_textarea_set_text(context->caldavUrlInput, context->caldavDraftUrl.c_str());
 
-    createDayLabel(box, "Username", FIELD_X, 90, 0, 0, smallFont, ink, 205);
-    context->caldavUserInput = createDayTextArea(context, box, FIELD_X, 114, fieldW, 44, true,
-                                                 "CalDAV username", 100);
-    lv_textarea_set_text(context->caldavUserInput, context->caldavDraftUser.c_str());
+    if (ics) {
+        createDayLabel(box, "HTTPS link to an .ics calendar feed (webcal:// is converted to HTTPS).", FIELD_X, 140,
+                       fieldW, 0, smallFont, ink, 205);
+        createDayLabel(box, "Read-only subscription: synced on launch, manual refresh and sync.", FIELD_X, 184, fieldW, 0,
+                       smallFont, ink, 165);
+        createDayLabel(box, "No username or password is needed for public HTTPS feeds.", FIELD_X, 228, fieldW, 0,
+                       smallFont, ink, 165);
+    } else {
+        createDayLabel(box, "Username", FIELD_X, 134, 0, 0, smallFont, ink, 205);
+        context->caldavUserInput = createDayTextArea(context, box, FIELD_X, 158, fieldW, 44, true,
+                                                     parden ? "PARDEN username" : "CalDAV username", 100);
+        lv_textarea_set_text(context->caldavUserInput, context->caldavDraftUser.c_str());
 
-    createDayLabel(box, "Password", FIELD_X, 168, 0, 0, smallFont, ink, 205);
-    context->caldavPasswordInput = createDayTextArea(context, box, FIELD_X, 192, fieldW, 44, true,
-                                                     "Password or app password", 128);
-    lv_textarea_set_password_mode(context->caldavPasswordInput, true);
-    lv_textarea_set_text(context->caldavPasswordInput, context->caldavDraftPassword.c_str());
+        createDayLabel(box, "Password", FIELD_X, 212, 0, 0, smallFont, ink, 205);
+        context->caldavPasswordInput = createDayTextArea(context, box, FIELD_X, 236, fieldW, 44, true,
+                                                         parden ? "PARDEN password" : "Password or app password", 128);
+        lv_textarea_set_password_mode(context->caldavPasswordInput, true);
+        lv_textarea_set_text(context->caldavPasswordInput, context->caldavDraftPassword.c_str());
 
-    createDayLabel(box, "Calendars", FIELD_X, 246, 0, 0, smallFont, ink, 205);
-    context->caldavCalendarsInput = createDayTextArea(
-        context, box, FIELD_X, 270, fieldW, 44, true,
-        "personal, work (names or paths, comma-separated)", 400);
-    lv_textarea_set_text(context->caldavCalendarsInput, context->caldavDraftCalendars.c_str());
+        createDayLabel(box, "Calendars", FIELD_X, 290, 0, 0, smallFont, ink, 205);
+        context->caldavCalendarsInput = createDayTextArea(
+            context, box, FIELD_X, 314, fieldW, 44, true,
+            parden ? "ingest-and-info, journal (paths, comma-separated)" : "personal, work (names or paths, comma-separated)", 400);
+        lv_textarea_set_text(context->caldavCalendarsInput, context->caldavDraftCalendars.c_str());
+    }
 
     const std::string message = busy ? "Checking calendars on the server..." : context->caldavMessage;
     if (!message.empty()) {
-        lv_obj_t* label = createDayLabel(box, message.c_str(), FIELD_X, 326, fieldW, 0, smallFont, ink, 225);
+        lv_obj_t* label = createDayLabel(box, message.c_str(), FIELD_X, 370, fieldW, 0, smallFont, ink, 225);
         lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
         lv_obj_set_style_text_color(label, busy ? ink : swatchColor(5), LV_PART_MAIN);
     }
     createDayLabel(box,
-                   "Password stays in app settings, not planner.db. Recurring events import once at DTSTART for now.",
-                   FIELD_X, 386, fieldW, 0, smallFont, ink, 140);
+                   ics ? "Subscribed ICS feeds are read-only; recurring events import once at DTSTART for now."
+                       : (parden
+                              ? "PARDEN is the cloudflared SSOT endpoint; use calendar paths such as ingest-and-info, journal."
+                              : "Password stays in app settings, not planner.db. Recurring events import once at DTSTART for now."),
+                   FIELD_X, 430, fieldW, 0, smallFont, ink, 140);
 }
 
 void buildCalendarEditor(RosePlannerContext* context, int width, int height) {
@@ -2642,6 +3123,10 @@ void refreshCalendarsPanel(RosePlannerContext* context) {
     if (context->calendarsPanel == nullptr || context->rebuildingCalendars) return;
     const int32_t width = lv_obj_get_width(context->calendarsPanel);
     const int32_t height = lv_obj_get_height(context->calendarsPanel);
+    if (context->watchMode) {
+        if (width > 0 && height > 0) buildWatchCalendarsPanel(context, width, height);
+        return;
+    }
     if (width < 360 || height < 240) return;
     // Layout updates below may emit size-change events; ignore them while the
     // children are being replaced so LVGL never walks a half-built panel.
@@ -2724,7 +3209,9 @@ void refreshCalendarsPanel(RosePlannerContext* context) {
     constexpr int ROW_H = 96;
     constexpr int BTN_W = 60;
     constexpr int BTN_H = 44;
+    constexpr int DEFAULT_BTN_W = 112;
     const int rowW = contentW - 8;
+    const uint32_t effectiveDefault = targetCalendarForNewItems(context);
 
     for (const PlannerCalendar& calendar : context->data.calendars) {
         lv_obj_t* row = createDayBox(list, 0, 0, rowW, ROW_H);
@@ -2771,6 +3258,15 @@ void refreshCalendarsPanel(RosePlannerContext* context) {
                                                      onCalendarDeleteClicked, context);
             lv_obj_set_user_data(removeButton, reinterpret_cast<void*>(static_cast<uintptr_t>(calendar.id)));
         }
+        // Default target for new items (quick add and the Day editor).
+        const bool isDefault = calendar.id == effectiveDefault;
+        buttonX -= 8 + DEFAULT_BTN_W;
+        lv_obj_t* defaultButton = createDayButton(
+            row, "Default", buttonX, buttonY, DEFAULT_BTN_W, BTN_H,
+            isDefault ? primary : context->surfaces.weekdayCell, isDefault ? inkOn(primary) : ink, ink,
+            isDefault ? 0 : 55, smallFont, onCalendarDefaultClicked, context);
+        lv_obj_set_user_data(defaultButton, reinterpret_cast<void*>(static_cast<uintptr_t>(calendar.id)));
+        lv_obj_set_state(defaultButton, LV_STATE_CHECKED, isDefault);
 
         const int textX = 52;
         const int textW = std::max(60, buttonX - textX - 12);
@@ -2789,15 +3285,30 @@ void refreshCalendarsPanel(RosePlannerContext* context) {
         } else {
             const PlannerAccount* account = findAccount(context->data, calendar.accountId);
             info = account != nullptr ? account->name : "Remote account";
-            info += calendar.readOnly ? " - read-only CalDAV" : " - CalDAV";
+            if (account != nullptr && loadAccountProvider(context, account->id) == 2) {
+                info += " - ICS subscription";
+            } else {
+                info += calendar.readOnly ? " - read-only CalDAV" : " - CalDAV";
+            }
         }
         info += " - " + std::to_string(itemCount) + (itemCount == 1 ? " item" : " items");
+        if (isDefault) info += " - default";
         if (!calendar.visible) info += " - hidden";
         createDayLabel(row, info.c_str(), textX, 56, textW, 0, smallFont, ink, 170);
     }
     // Compute the new children's coordinates before the next refresh checks visibility.
     lv_obj_update_layout(context->calendarsPanel);
     context->rebuildingCalendars = false;
+}
+
+void onCalendarDefaultClicked(lv_event_t* event) {
+    auto* context = static_cast<RosePlannerContext*>(lv_event_get_user_data(event));
+    auto* target = static_cast<lv_obj_t*>(lv_event_get_current_target(event));
+    const auto id = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(lv_obj_get_user_data(target)));
+    if (findCalendar(context->data, id) == nullptr) return;
+    context->defaultCalendarId = id;
+    saveDefaultCalendarOption(context);
+    scheduleCalendarsRefresh(context);
 }
 
 void onCalendarEditClicked(lv_event_t* event) {
@@ -2884,6 +3395,10 @@ void onCalendarDeleteClicked(lv_event_t* event) {
     tombstones.erase(std::remove_if(tombstones.begin(), tombstones.end(), [&](const PlannerTombstone& tombstone) {
         return tombstone.calendarId == id;
     }), tombstones.end());
+    if (context->defaultCalendarId == id) {
+        context->defaultCalendarId = 0;
+        saveDefaultCalendarOption(context);
+    }
     persistItems(context);
     scheduleCalendarsRefresh(context);
 }
@@ -2892,6 +3407,10 @@ void refreshOptionsPanel(RosePlannerContext* context) {
     if (context->optionsPanel == nullptr || context->rebuildingOptions) return;
     const int32_t width = lv_obj_get_width(context->optionsPanel);
     const int32_t height = lv_obj_get_height(context->optionsPanel);
+    if (context->watchMode) {
+        if (width > 0 && height > 0) buildWatchOptionsPanel(context, width, height);
+        return;
+    }
     if (width < 360 || height < 240) return;
     context->rebuildingOptions = true;
     const int32_t optionsScrollY = lv_obj_get_scroll_y(context->optionsPanel);
@@ -3143,8 +3662,35 @@ void refreshOptionsPanel(RosePlannerContext* context) {
         context->weekNumberTitle ? inkOn(primary) : ink, ink, context->weekNumberTitle ? 0 : 55, defaultFont,
         onWeekNumberTitleClicked, context);
     lv_obj_set_state(weekTitleButton, LV_STATE_CHECKED, context->weekNumberTitle);
+
+    // Default calendar: target for quick add and new items.
+    constexpr int DEFAULT_CAL_CARD_H = 88;
+    const int defaultCalTop = weekTitleTop + WEEK_TITLE_CARD_H + 10;
+    lv_obj_t* defaultCalCard =
+        createDayBox(context->optionsPanel, PANEL_PAD, defaultCalTop, contentW, DEFAULT_CAL_CARD_H);
+    lv_obj_set_style_radius(defaultCalCard, 0, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(defaultCalCard, context->surfaces.weekdayCell, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(defaultCalCard, OPA_FULL, LV_PART_MAIN);
+    createDayLabel(defaultCalCard, "Default calendar", 18, 8, 0, 0, defaultFont, ink, OPA_FULL);
+    createDayLabel(defaultCalCard, "Calendar used for quick add and new items", 18, 48, 0, 0, smallFont, ink, 155);
+    const PlannerCalendar* defaultCal = findCalendar(context->data, targetCalendarForNewItems(context));
+    const std::string defaultCalName = defaultCal != nullptr ? defaultCal->name : "Personal";
+    constexpr int CAL_ARROW_W = 44;
+    constexpr int CAL_LABEL_W = 300;
+    constexpr int CAL_GAP = 8;
+    const int calNextX = contentW - 18 - CAL_ARROW_W;
+    const int calLabelX = calNextX - CAL_GAP - CAL_LABEL_W;
+    const int calPrevX = calLabelX - CAL_GAP - CAL_ARROW_W;
+    createDayButton(defaultCalCard, LVGL_ICON_SHARED_KEYBOARD_ARROW_LEFT, calPrevX, 24, CAL_ARROW_W, 40,
+                    context->surfaces.nightCell, ink, ink, 55, iconFont, onDefaultCalendarPrevClicked, context);
+    lv_obj_t* calNameLabel = createDayLabel(defaultCalCard, defaultCalName.c_str(), calLabelX + 4, 29, CAL_LABEL_W - 8,
+                                            30, smallFont, ink, OPA_FULL);
+    lv_label_set_long_mode(calNameLabel, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_align(calNameLabel, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    createDayButton(defaultCalCard, LVGL_ICON_SHARED_KEYBOARD_ARROW_RIGHT, calNextX, 24, CAL_ARROW_W, 40,
+                    primary, inkOn(primary), ink, 0, iconFont, onDefaultCalendarNextClicked, context);
     // Bottom spacer so the last card clears the panel edge when scrolled down.
-    createDayBox(context->optionsPanel, 0, weekTitleTop + WEEK_TITLE_CARD_H + 12, 1, 1);
+    createDayBox(context->optionsPanel, 0, defaultCalTop + DEFAULT_CAL_CARD_H + 12, 1, 1);
 
     lv_obj_update_layout(context->optionsPanel);
     if (optionsScrollY > 0) lv_obj_scroll_to_y(context->optionsPanel, optionsScrollY, LV_ANIM_OFF);
@@ -3213,6 +3759,36 @@ void onWeekNumberTitleClicked(lv_event_t* event) {
     context->weekNumberTitle = !context->weekNumberTitle;
     saveWeekNumberOption(context);
     scheduleOptionsRefresh(context);
+}
+
+void stepDefaultCalendar(RosePlannerContext* context, int delta) {
+    if (context == nullptr) return;
+    std::vector<uint32_t> selectable;
+    for (const PlannerCalendar& calendar : context->data.calendars) {
+        if (calendar.visible) selectable.push_back(calendar.id);
+    }
+    if (selectable.empty()) selectable.push_back(PLANNER_DEFAULT_CALENDAR_ID);
+    const uint32_t current = targetCalendarForNewItems(context);
+    int index = 0;
+    for (int i = 0; i < static_cast<int>(selectable.size()); ++i) {
+        if (selectable[static_cast<size_t>(i)] == current) {
+            index = i;
+            break;
+        }
+    }
+    const int count = static_cast<int>(selectable.size());
+    index = (index + delta + count) % count;
+    context->defaultCalendarId = selectable[static_cast<size_t>(index)];
+    saveDefaultCalendarOption(context);
+    scheduleOptionsRefresh(context);
+}
+
+void onDefaultCalendarPrevClicked(lv_event_t* event) {
+    stepDefaultCalendar(static_cast<RosePlannerContext*>(lv_event_get_user_data(event)), -1);
+}
+
+void onDefaultCalendarNextClicked(lv_event_t* event) {
+    stepDefaultCalendar(static_cast<RosePlannerContext*>(lv_event_get_user_data(event)), 1);
 }
 
 void onDailySummaryToggleClicked(lv_event_t* event) {
@@ -3285,6 +3861,7 @@ void onCaldavAddAccountClicked(lv_event_t* event) {
     if (context->caldavBusy) return;
     resetCalendarEdit(context);
     context->caldavFormOpen = true;
+    context->watchAccountPage = 0;
     context->caldavMessage.clear();
     scheduleCalendarsRefresh(context);
 }
@@ -3293,6 +3870,7 @@ void onCaldavCancelClicked(lv_event_t* event) {
     auto* context = static_cast<RosePlannerContext*>(lv_event_get_user_data(event));
     if (context->caldavBusy) return;
     context->caldavFormOpen = false;
+    context->watchAccountPage = 0;
     context->caldavMessage.clear();
     scheduleCalendarsRefresh(context);
 }
@@ -3331,7 +3909,7 @@ std::string encodeCaldavPath(const std::string& path) {
 
 std::vector<CaldavDiscoveredCollection> buildCaldavCandidates(const std::string& server,
                                                               const std::string& username,
-                                                              const std::string& input,
+                                                              const std::string& input, int provider,
                                                               std::string& error) {
     std::vector<CaldavDiscoveredCollection> candidates;
     const size_t scheme = server.find("://");
@@ -3370,36 +3948,99 @@ std::vector<CaldavDiscoveredCollection> buildCaldavCandidates(const std::string&
         candidates.push_back(std::move(collection));
     }
     if (candidates.empty()) {
-        error = "Enter at least one calendar name (e.g. personal, work)";
+        error = provider == 1 ? "Enter at least one PARDEN calendar path or CalDAV URL"
+                              : "Enter at least one calendar name (e.g. personal, work)";
     }
     return candidates;
+}
+
+void setCaldavProvider(RosePlannerContext* context, int provider) {
+    if (context->caldavBusy) return;
+    // Fields only exist on the connection page (and on the regular Tab5 form).
+    // Keep the saved draft when the watch wizard is showing the provider page.
+    if (context->caldavUrlInput != nullptr) context->caldavDraftUrl = trimCopy(readTextArea(context->caldavUrlInput));
+    if (context->caldavUserInput != nullptr) context->caldavDraftUser = trimCopy(readTextArea(context->caldavUserInput));
+    if (context->caldavPasswordInput != nullptr) context->caldavDraftPassword = readTextArea(context->caldavPasswordInput);
+    if (context->caldavCalendarsInput != nullptr) {
+        context->caldavDraftCalendars = trimCopy(readTextArea(context->caldavCalendarsInput));
+    }
+    const int previous = context->caldavDraftProvider;
+    context->caldavDraftProvider = provider;
+    if (provider == 1) {
+        if (context->caldavDraftUrl.empty() || context->caldavDraftUrl == PARDEN_CALDAV_SERVER || previous == 2) {
+            context->caldavDraftUrl = PARDEN_CALDAV_SERVER;
+        }
+    } else if (provider == 0 && previous == 1 && context->caldavDraftUrl == PARDEN_CALDAV_SERVER) {
+        context->caldavDraftUrl.clear();
+    } else if (provider == 2 && (context->caldavDraftUrl.empty() || context->caldavDraftUrl == PARDEN_CALDAV_SERVER)) {
+        context->caldavDraftUrl.clear();
+    }
+    context->caldavMessage.clear();
+    scheduleCalendarsRefresh(context);
+}
+
+void onCaldavPardenClicked(lv_event_t* event) {
+    setCaldavProvider(static_cast<RosePlannerContext*>(lv_event_get_user_data(event)), 1);
+}
+
+void onCaldavCustomClicked(lv_event_t* event) {
+    setCaldavProvider(static_cast<RosePlannerContext*>(lv_event_get_user_data(event)), 0);
+}
+
+void onCaldavIcsClicked(lv_event_t* event) {
+    setCaldavProvider(static_cast<RosePlannerContext*>(lv_event_get_user_data(event)), 2);
 }
 
 void onCaldavConnectClicked(lv_event_t* event) {
     auto* context = static_cast<RosePlannerContext*>(lv_event_get_user_data(event));
     if (context->caldavBusy || context->caldav == nullptr) return;
-    context->caldavDraftUrl = trimCopy(readTextArea(context->caldavUrlInput));
-    context->caldavDraftUser = trimCopy(readTextArea(context->caldavUserInput));
-    context->caldavDraftPassword = readTextArea(context->caldavPasswordInput);
-    context->caldavDraftCalendars = trimCopy(readTextArea(context->caldavCalendarsInput));
+    if (context->caldavUrlInput != nullptr) context->caldavDraftUrl = trimCopy(readTextArea(context->caldavUrlInput));
+    if (context->caldavUserInput != nullptr) context->caldavDraftUser = trimCopy(readTextArea(context->caldavUserInput));
+    if (context->caldavPasswordInput != nullptr) context->caldavDraftPassword = readTextArea(context->caldavPasswordInput);
+    if (context->caldavCalendarsInput != nullptr) {
+        context->caldavDraftCalendars = trimCopy(readTextArea(context->caldavCalendarsInput));
+    }
+    const bool ics = context->caldavDraftProvider == 2;
     std::string normalized;
-    if (!normalizeCaldavServerUrl(context->caldavDraftUrl, normalized)) {
-        context->caldavMessage = "Enter a server URL starting with https://";
-        scheduleCalendarsRefresh(context);
-        return;
+    std::vector<CaldavDiscoveredCollection> candidates;
+    if (ics) {
+        if (!normalizeIcsSubscriptionUrl(context->caldavDraftUrl, normalized)) {
+            context->caldavMessage = "Enter an HTTPS .ics calendar link";
+            scheduleCalendarsRefresh(context);
+            return;
+        }
+        std::string name = caldavCollectionNameFromHref(normalized);
+        if (name.size() > 4) {
+            std::string tail = name.substr(name.size() - 4);
+            for (char& c : tail) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (tail == ".ics") name.resize(name.size() - 4);
+        }
+        CaldavDiscoveredCollection collection;
+        collection.href = normalized;
+        collection.displayName = name.empty() || name == "Calendar" ? hostFromUrl(normalized) : name;
+        collection.readOnly = true;
+        candidates.push_back(std::move(collection));
+    } else {
+        if (!normalizeCaldavServerUrl(context->caldavDraftUrl, normalized)) {
+            context->caldavMessage = "Enter a server URL starting with https://";
+            scheduleCalendarsRefresh(context);
+            return;
+        }
+        std::string candidateError;
+        candidates = buildCaldavCandidates(normalized, context->caldavDraftUser, context->caldavDraftCalendars,
+                                           context->caldavDraftProvider, candidateError);
+        if (candidates.empty()) {
+            context->caldavMessage = candidateError;
+            scheduleCalendarsRefresh(context);
+            return;
+        }
     }
-    std::string candidateError;
-    std::vector<CaldavDiscoveredCollection> candidates = buildCaldavCandidates(
-        normalized, context->caldavDraftUser, context->caldavDraftCalendars, candidateError);
-    if (candidates.empty()) {
-        context->caldavMessage = candidateError;
-        scheduleCalendarsRefresh(context);
-        return;
-    }
-    context->caldavMessage = "Connecting...";
+    context->caldavMessage = ics ? "Subscribing..." : "Connecting...";
     context->caldavBusy = true;
-    if (!context->caldav->startConnect(normalized, context->caldavDraftUser, context->caldavDraftPassword,
-                                       std::move(candidates))) {
+    const std::string user = ics ? std::string() : context->caldavDraftUser;
+    const std::string password = ics ? std::string() : context->caldavDraftPassword;
+    if (!context->caldav->startConnect(normalized, user, password, std::move(candidates),
+                                       context->caldavDraftProvider)) {
         context->caldavBusy = false;
         context->caldavMessage = "Can't start the network task";
     }
@@ -3408,22 +4049,23 @@ void onCaldavConnectClicked(lv_event_t* event) {
 
 void onCaldavSyncClicked(lv_event_t* event) {
     auto* context = static_cast<RosePlannerContext*>(lv_event_get_user_data(event));
-    if (context->caldavBusy) return;
-    startCaldavSync(context);
-    scheduleCalendarsRefresh(context);
+    if (context == nullptr) return;
+    openSyncDialog(context);
+    if (!context->caldavBusy) {
+        startCaldavSync(context);
+        scheduleCalendarsRefresh(context);
+    }
+    updateSyncDialog(context);
 }
 
 /** System-bar refresh button, mirroring the Calendar app's sync main action. */
 void onSyncMainAction(void* userData) {
     auto* context = static_cast<RosePlannerContext*>(userData);
-    if (context == nullptr || context->caldavBusy) return;
-    startCaldavSync(context);
-    if (context->view == PlannerView::Calendars) {
-        scheduleCalendarsRefresh(context);
-    } else if (context->syncStatus == "No CalDAV calendars to sync") {
-        // Show the Calendars panel so the status explains why nothing synced.
-        setView(context, PlannerView::Calendars);
-    }
+    if (context == nullptr) return;
+    if (!context->caldavBusy) startCaldavSync(context);
+    openSyncDialog(context);
+    updateSyncDialog(context);
+    if (context->view == PlannerView::Calendars) scheduleCalendarsRefresh(context);
 }
 
 void startCaldavSync(RosePlannerContext* context) {
@@ -3436,12 +4078,14 @@ void startCaldavSync(RosePlannerContext* context) {
         if (calendar.accountId == PLANNER_LOCAL_ACCOUNT_ID || calendar.remoteUrl.empty()) continue;
         const PlannerAccount* account = findAccount(context->data, calendar.accountId);
         if (account == nullptr) continue;
+        const int provider = loadAccountProvider(context, account->id);
         CaldavSyncJob job;
         job.calendarId = calendar.id;
         job.url = calendar.remoteUrl;
         job.username = account->username;
-        job.password = loadAccountPassword(context, account->id);
-        job.readOnly = calendar.readOnly;
+        job.password = provider == 2 ? std::string() : loadAccountPassword(context, account->id);
+        job.readOnly = calendar.readOnly || provider == 2;
+        job.icsFeed = provider == 2;
         job.fallbackColor = calendar.color;
         job.local = collectCalendarItems(context->data, calendar.id);
         for (const PlannerTombstone& tombstone : context->data.tombstones) {
@@ -3453,6 +4097,7 @@ void startCaldavSync(RosePlannerContext* context) {
     }
     if (jobs.empty()) {
         context->syncStatus = "No CalDAV calendars to sync";
+        updateSyncDialog(context);
         scheduleCalendarsRefresh(context);
         return;
     }
@@ -3463,9 +4108,11 @@ void startCaldavSync(RosePlannerContext* context) {
     snprintf(status, sizeof(status), "Syncing %u calendar%s...", static_cast<unsigned>(jobs.size()),
              jobs.size() == 1 ? "" : "s");
     context->syncStatus = status;
+    updateSyncDialog(context);
     if (!context->caldav->startSync(std::move(jobs))) {
         context->caldavBusy = false;
         context->syncStatus = "Can't start the network task";
+        updateSyncDialog(context);
         return;
     }
     scheduleCalendarsRefresh(context);
@@ -3476,6 +4123,11 @@ void refreshCalendarsPanelDeferred(void* userData) {
     RosePlannerContext* context = pendingCalendarsRefresh;
     pendingCalendarsRefresh = nullptr;
     if (context == nullptr || context->calendarsPanel == nullptr || context->caldav == nullptr) return;
+    if (context->watchMode) {
+        clampWatchPages(context);
+        refreshAll(context);
+        return;
+    }
     if (context->caldavFormOpen || context->view == PlannerView::Calendars) {
         if (context->view == PlannerView::Calendars || context->caldavFormOpen) refreshCalendarsPanel(context);
     }
@@ -3486,6 +4138,10 @@ void refreshOptionsPanelDeferred(void* userData) {
     RosePlannerContext* context = pendingOptionsRefresh;
     pendingOptionsRefresh = nullptr;
     if (context == nullptr || context->optionsPanel == nullptr) return;
+    if (context->watchMode) {
+        refreshAll(context);
+        return;
+    }
     if (context->view == PlannerView::Options) refreshOptionsPanel(context);
 }
 
@@ -3499,6 +4155,7 @@ void handleCaldavDone(RosePlannerContext* context) {
         if (!result.ok || !normalizeCaldavServerUrl(result.accountUrl, server) || result.collections.empty()) {
             context->caldavMessage = !result.error.empty() ? result.error : "No calendars found for that account";
             if (!result.ok && context->caldavMessage.empty()) context->caldavMessage = "Connection failed";
+            updateSyncDialog(context);
             refreshAll(context);
             return;
         }
@@ -3514,16 +4171,17 @@ void handleCaldavDone(RosePlannerContext* context) {
             if (db.nextAccountId == 0) db.nextAccountId = 1;
             PlannerAccount created;
             created.id = db.nextAccountId++;
-            created.name = hostFromUrl(server);
+            created.name = result.provider == 1 ? "PARDEN" : hostFromUrl(server);
             created.serverUrl = server;
             created.username = result.accountUser;
             db.accounts.push_back(created);
             account = &db.accounts.back();
         } else {
-            account->name = hostFromUrl(server);
+            account->name = result.provider == 1 ? "PARDEN" : hostFromUrl(server);
         }
         const uint32_t accountId = account->id;
-        saveAccountPassword(context, accountId, result.accountPassword);
+        if (result.provider != 2) saveAccountPassword(context, accountId, result.accountPassword);
+        saveAccountProvider(context, accountId, result.provider);
 
         int added = 0;
         for (const CaldavDiscoveredCollection& collection : result.collections) {
@@ -3558,12 +4216,20 @@ void handleCaldavDone(RosePlannerContext* context) {
         }
         persistItems(context);
         context->caldavFormOpen = false;
+        context->watchAccountPage = 0;
         context->caldavMessage.clear();
         char status[128] {};
-        snprintf(status, sizeof(status), "Connected: %u calendar%s (%d new)",
-                 static_cast<unsigned>(result.collections.size()),
-                 result.collections.size() == 1 ? "" : "s", added);
+        if (result.provider == 2) {
+            const std::string subscribedName = result.collections.empty() || result.collections[0].displayName.empty()
+                ? std::string("calendar") : result.collections[0].displayName;
+            snprintf(status, sizeof(status), "Subscribed: %s", subscribedName.c_str());
+        } else {
+            snprintf(status, sizeof(status), "Connected: %u calendar%s (%d new)",
+                     static_cast<unsigned>(result.collections.size()),
+                     result.collections.size() == 1 ? "" : "s", added);
+        }
         context->syncStatus = status;
+        updateSyncDialog(context);
         refreshAll(context);
         startCaldavSync(context);
         return;
@@ -3611,11 +4277,13 @@ void handleCaldavDone(RosePlannerContext* context) {
                 context->syncStatus = result.error.empty() ? "Sync finished" : result.error;
             }
         }
+        updateSyncDialog(context);
         refreshAll(context);
         return;
     }
 
     if (!result.error.empty()) context->syncStatus = result.error;
+    updateSyncDialog(context);
     refreshAll(context);
 }
 
@@ -3624,6 +4292,1529 @@ bool hasRemoteCalendars(const RosePlannerContext* context) {
         if (calendar.accountId != PLANNER_LOCAL_ACCOUNT_ID && !calendar.remoteUrl.empty()) return true;
     }
     return false;
+}
+
+// ---------------------------------------------------------------------------
+// Compact watch UI (410x502 T-Watch Ultra; 410x410 app slot between system bars)
+// ---------------------------------------------------------------------------
+
+constexpr int WATCH_BAR_H = 44;
+constexpr int WATCH_PAD = 8;
+
+lv_obj_t* watchButton(lv_obj_t* parent, const char* text, int x, int y, int w, int h, lv_color_t bg, lv_color_t fg,
+                      const lv_font_t* font, lv_event_cb_t callback, RosePlannerContext* context) {
+    return createDayButton(parent, text, x, y, w, h, bg, fg, context->surfaces.ink, 0, font, callback, context);
+}
+
+lv_obj_t* watchCard(lv_obj_t* parent, int x, int y, int w, int h, RosePlannerContext* context) {
+    lv_obj_t* card = createDayBox(parent, x, y, w, h);
+    lv_obj_set_style_radius(card, 0, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(card, context->surfaces.weekdayCell, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(card, OPA_FULL, LV_PART_MAIN);
+    return card;
+}
+
+void watchStyleChoice(lv_obj_t* button, bool active, RosePlannerContext* context) {
+    lv_obj_set_style_bg_color(button, active ? context->surfaces.primary : context->surfaces.weekdayCell, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(button, OPA_FULL, LV_PART_MAIN);
+    lv_obj_t* label = lv_obj_get_child(button, 0);
+    if (label != nullptr) {
+        lv_obj_set_style_text_color(label, active ? inkOn(context->surfaces.primary) : context->surfaces.ink, LV_PART_MAIN);
+    }
+    lv_obj_set_state(button, LV_STATE_CHECKED, active);
+}
+
+void captureWatchAccountDraft(RosePlannerContext* context) {
+    if (context->caldavUrlInput != nullptr) context->caldavDraftUrl = trimCopy(readTextArea(context->caldavUrlInput));
+    if (context->caldavUserInput != nullptr) context->caldavDraftUser = trimCopy(readTextArea(context->caldavUserInput));
+    if (context->caldavPasswordInput != nullptr) context->caldavDraftPassword = readTextArea(context->caldavPasswordInput);
+    if (context->caldavCalendarsInput != nullptr) {
+        context->caldavDraftCalendars = trimCopy(readTextArea(context->caldavCalendarsInput));
+    }
+}
+
+void clampWatchPages(RosePlannerContext* context) {
+    context->watchDayPage = std::max(0, std::min(1, context->watchDayPage));
+    const int editorPages = context->dayEdit.active && context->dayEdit.draft.kind == PlannerItemKind::Event ? 3 : 2;
+    context->watchEditorPage = std::max(0, std::min(editorPages - 1, context->watchEditorPage));
+    context->watchOptionsPage = std::max(0, std::min(2, context->watchOptionsPage));
+    context->watchAccountPage = std::max(0, std::min(2, context->watchAccountPage));
+    const int pages = std::max(1, (static_cast<int>(context->data.calendars.size()) + 1) / 2);
+    context->watchCalendarsPage = std::max(0, std::min(pages - 1, context->watchCalendarsPage));
+}
+
+void onWatchNoop(lv_event_t* event) {
+    (void)event;
+}
+
+void onWatchPagePrev(lv_event_t* event) {
+    auto* context = static_cast<RosePlannerContext*>(lv_event_get_user_data(event));
+    if (context == nullptr || context->caldavBusy) return;
+    bool changed = false;
+    if (context->view == PlannerView::Calendars) {
+        if (context->caldavFormOpen) {
+            if (context->watchAccountPage > 0) {
+                if (context->watchAccountPage == 1) captureWatchAccountDraft(context);
+                --context->watchAccountPage;
+                changed = true;
+            }
+        } else if (!context->calendarEditOpen && context->watchCalendarsPage > 0) {
+            --context->watchCalendarsPage;
+            changed = true;
+        }
+    } else if (context->view == PlannerView::Options && context->watchOptionsPage > 0) {
+        --context->watchOptionsPage;
+        changed = true;
+    }
+    if (changed) {
+        if (context->view == PlannerView::Options && context->optionsPanel != nullptr) {
+            lv_obj_scroll_to_y(context->optionsPanel, 0, LV_ANIM_OFF);
+        }
+        refreshAll(context);
+    }
+}
+
+void onWatchPageNext(lv_event_t* event) {
+    auto* context = static_cast<RosePlannerContext*>(lv_event_get_user_data(event));
+    if (context == nullptr || context->caldavBusy) return;
+    bool changed = false;
+    if (context->view == PlannerView::Calendars) {
+        if (context->caldavFormOpen) {
+            if (context->watchAccountPage < 2) {
+                if (context->watchAccountPage == 1) captureWatchAccountDraft(context);
+                ++context->watchAccountPage;
+                changed = true;
+            }
+        } else if (!context->calendarEditOpen) {
+            const int pages = std::max(1, (static_cast<int>(context->data.calendars.size()) + 1) / 2);
+            if (context->watchCalendarsPage + 1 < pages) {
+                ++context->watchCalendarsPage;
+                changed = true;
+            }
+        }
+    } else if (context->view == PlannerView::Options && context->watchOptionsPage < 2) {
+        ++context->watchOptionsPage;
+        changed = true;
+    }
+    if (changed) {
+        if (context->view == PlannerView::Options && context->optionsPanel != nullptr) {
+            lv_obj_scroll_to_y(context->optionsPanel, 0, LV_ANIM_OFF);
+        }
+        refreshAll(context);
+    }
+}
+
+void onWatchDayAgenda(lv_event_t* event) {
+    auto* context = static_cast<RosePlannerContext*>(lv_event_get_user_data(event));
+    if (context == nullptr) return;
+    captureDraft(context);
+    context->watchDayPage = 0;
+    refreshAll(context);
+}
+
+void onWatchDayHours(lv_event_t* event) {
+    auto* context = static_cast<RosePlannerContext*>(lv_event_get_user_data(event));
+    if (context == nullptr) return;
+    captureDraft(context);
+    context->watchDayPage = 1;
+    refreshAll(context);
+}
+
+void onWatchEditorDetails(lv_event_t* event) {
+    auto* context = static_cast<RosePlannerContext*>(lv_event_get_user_data(event));
+    if (context == nullptr || !context->dayEdit.active) return;
+    captureDraft(context);
+    context->watchEditorPage = 0;
+    refreshAll(context);
+}
+
+void onWatchEditorOptions(lv_event_t* event) {
+    auto* context = static_cast<RosePlannerContext*>(lv_event_get_user_data(event));
+    if (context == nullptr || !context->dayEdit.active) return;
+    captureDraft(context);
+    context->watchEditorPage = 1;
+    refreshAll(context);
+}
+
+void onWatchEditorNotes(lv_event_t* event) {
+    auto* context = static_cast<RosePlannerContext*>(lv_event_get_user_data(event));
+    if (context == nullptr || !context->dayEdit.active) return;
+    captureDraft(context);
+    context->watchEditorPage = 2;
+    refreshAll(context);
+}
+
+void addWatchMenuItem(RosePlannerContext* context, lv_obj_t* card, int y, int width, const char* text, bool active,
+                      lv_event_cb_t callback) {
+    constexpr int PAD = 6;
+    constexpr int ROW_H = 48;
+    lv_obj_t* row = createDayBox(card, PAD, y, width - 2 * PAD, ROW_H);
+    lv_obj_set_clickable(row, true);
+    lv_obj_add_event_cb(row, callback, LV_EVENT_CLICKED, context);
+
+    lv_obj_t* label = lv_label_create(row);
+    lv_label_set_text(label, text);
+    lv_obj_set_style_text_font(label, lvgl_get_text_font(FONT_SIZE_DEFAULT), LV_PART_MAIN);
+    lv_obj_set_style_text_color(label, context->surfaces.ink, LV_PART_MAIN);
+    lv_obj_align(label, LV_ALIGN_LEFT_MID, 10, 0);
+    if (active) {
+        lv_obj_t* check = lv_label_create(row);
+        lv_label_set_text(check, LVGL_ICON_SHARED_CHECK);
+        lv_obj_set_style_text_font(check, lvgl_get_shared_icon_default_font(), LV_PART_MAIN);
+        lv_obj_set_style_text_color(check, context->surfaces.primary, LV_PART_MAIN);
+        lv_obj_align(check, LV_ALIGN_RIGHT_MID, -10, 0);
+    }
+}
+
+void openWatchViewMenu(RosePlannerContext* context) {
+    if (context == nullptr || context->menuScrim != nullptr) return;
+    closeQuickAddDialog(context);
+    context->menuOpenedAt = lv_tick_get();
+
+    lv_obj_t* scrim = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(scrim);
+    lv_obj_set_pos(scrim, 0, 0);
+    lv_obj_set_size(scrim, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_clickable(scrim, true);
+    lv_obj_set_scrollable(scrim, false);
+    lv_obj_set_style_bg_color(scrim, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(scrim, 64, LV_PART_MAIN);
+    lv_obj_add_event_cb(scrim, onViewMenuScrimClicked, LV_EVENT_CLICKED, context);
+    context->menuScrim = scrim;
+
+    const int areaW = context->watchArea.x2 - context->watchArea.x1 + 1;
+    const int areaH = context->watchArea.y2 - context->watchArea.y1 + 1;
+    const int cardW = std::max(220, areaW - 40);
+    constexpr int ROW_H = 48;
+    constexpr int PAD = 6;
+    constexpr int ROWS = 5;
+    const int cardH = 2 * PAD + ROWS * ROW_H;
+    const int cardX = context->watchArea.x1 + (areaW - cardW) / 2;
+    const int cardY = context->watchArea.y1 + std::max(0, (areaH - cardH) / 2);
+
+    lv_obj_t* card = lv_obj_create(scrim);
+    lv_obj_remove_style_all(card);
+    lv_obj_set_clickable(card, true);
+    lv_obj_set_scrollable(card, false);
+    lv_obj_set_pos(card, cardX, cardY);
+    lv_obj_set_size(card, cardW, cardH);
+    lv_obj_set_style_radius(card, 0, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(card, context->surfaces.weekdayCell, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(card, OPA_FULL, LV_PART_MAIN);
+    lv_obj_set_style_border_width(card, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(card, context->surfaces.ink, LV_PART_MAIN);
+    lv_obj_set_style_border_opa(card, 40, LV_PART_MAIN);
+    lv_obj_set_style_shadow_width(card, 24, LV_PART_MAIN);
+    lv_obj_set_style_shadow_offset_y(card, 6, LV_PART_MAIN);
+    lv_obj_set_style_shadow_color(card, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_shadow_opa(card, 140, LV_PART_MAIN);
+    context->menuCard = card;
+
+    addWatchMenuItem(context, card, PAD, cardW, "Month view", context->view == PlannerView::Month, onMonthViewClicked);
+    addWatchMenuItem(context, card, PAD + ROW_H, cardW, "Week view", context->view == PlannerView::Week,
+                     onWeekViewClicked);
+    addWatchMenuItem(context, card, PAD + 2 * ROW_H, cardW, "Day view", context->view == PlannerView::Day,
+                     onDayViewClicked);
+    addWatchMenuItem(context, card, PAD + 3 * ROW_H, cardW, "Calendars", context->view == PlannerView::Calendars,
+                     onCalendarsViewClicked);
+    addWatchMenuItem(context, card, PAD + 4 * ROW_H, cardW, "Options", context->view == PlannerView::Options,
+                     onOptionsViewClicked);
+}
+
+void openWatchQuickAddDialog(RosePlannerContext* context) {
+    if (context == nullptr || context->quickAddScrim != nullptr) return;
+    closeViewMenu(context);
+
+    const lv_font_t* defaultFont = lvgl_get_text_font(FONT_SIZE_DEFAULT);
+    const lv_color_t ink = context->surfaces.ink;
+    const lv_color_t primary = context->surfaces.primary;
+
+    const int areaW = context->watchArea.x2 - context->watchArea.x1 + 1;
+    const int cardW = std::max(220, areaW - 28);
+    const int cardH = 160;
+    const int cardX = context->watchArea.x1 + 14;
+    const int cardY = context->watchArea.y1 + 6;
+
+    lv_obj_t* scrim = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(scrim);
+    lv_obj_set_pos(scrim, 0, 0);
+    lv_obj_set_size(scrim, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_clickable(scrim, true);
+    lv_obj_set_scrollable(scrim, false);
+    lv_obj_set_style_bg_color(scrim, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(scrim, 64, LV_PART_MAIN);
+    lv_obj_add_event_cb(scrim, onQuickAddScrimClicked, LV_EVENT_CLICKED, context);
+    context->quickAddScrim = scrim;
+    context->quickAddOpenedAt = lv_tick_get();
+
+    lv_obj_t* card = lv_obj_create(scrim);
+    lv_obj_remove_style_all(card);
+    lv_obj_set_clickable(card, true);
+    lv_obj_set_scrollable(card, false);
+    lv_obj_set_pos(card, cardX, cardY);
+    lv_obj_set_size(card, cardW, cardH);
+    lv_obj_set_style_radius(card, 0, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(card, context->surfaces.weekdayCell, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(card, OPA_FULL, LV_PART_MAIN);
+    lv_obj_set_style_border_width(card, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(card, ink, LV_PART_MAIN);
+    lv_obj_set_style_border_opa(card, 40, LV_PART_MAIN);
+
+    createDayLabel(card, "Quick add", 12, 6, 0, 0, defaultFont, ink, OPA_FULL);
+    context->quickAddDialogInput = createDayTextArea(context, card, 12, 42, cardW - 24, 46, true,
+                                                     "Quick add or / for actions", 160);
+    constexpr int ADD_W = 84;
+    constexpr int CANCEL_W = 96;
+    constexpr int BTN_H = 44;
+    const int buttonY = cardH - 12 - BTN_H;
+    const int addX = cardW - 12 - ADD_W;
+    watchButton(card, "Add", addX, buttonY, ADD_W, BTN_H, primary, inkOn(primary), defaultFont, onQuickAddDialogSubmit,
+                context);
+    watchButton(card, "Cancel", addX - 6 - CANCEL_W, buttonY, CANCEL_W, BTN_H, context->surfaces.nightCell, ink,
+                defaultFont, onQuickAddDialogCancel, context);
+
+    if (lvgl_software_keyboard_is_enabled()) {
+        LvglSoftwareKeyboard* keyboard = lvgl_software_keyboard_get_last();
+        if (keyboard != nullptr && keyboard->object != nullptr) {
+            lvgl_keyboard_add_textarea(keyboard, context->quickAddDialogInput);
+            lvgl_software_keyboard_show(keyboard, context->quickAddDialogInput);
+        }
+    }
+}
+
+void openWatchSyncDialog(RosePlannerContext* context) {
+    if (context == nullptr) return;
+    if (context->syncDialogScrim != nullptr) {
+        updateSyncDialog(context);
+        return;
+    }
+    closeViewMenu(context);
+    closeQuickAddDialog(context);
+
+    const lv_font_t* smallFont = lvgl_get_text_font(FONT_SIZE_SMALL);
+    const lv_font_t* defaultFont = lvgl_get_text_font(FONT_SIZE_DEFAULT);
+    const lv_color_t ink = context->surfaces.ink;
+    const lv_color_t primary = context->surfaces.primary;
+
+    const int areaW = context->watchArea.x2 - context->watchArea.x1 + 1;
+    const int areaH = context->watchArea.y2 - context->watchArea.y1 + 1;
+    const int cardW = std::max(220, std::min(areaW - 28, 420));
+    const int cardH = std::min(224, std::max(170, areaH - 20));
+    const int cardX = context->watchArea.x1 + (areaW - cardW) / 2;
+    const int cardY = context->watchArea.y1 + std::max(0, (areaH - cardH) / 2);
+
+    lv_obj_t* scrim = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(scrim);
+    lv_obj_set_pos(scrim, 0, 0);
+    lv_obj_set_size(scrim, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_clickable(scrim, true);
+    lv_obj_set_scrollable(scrim, false);
+    lv_obj_set_style_bg_color(scrim, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(scrim, 64, LV_PART_MAIN);
+    lv_obj_add_event_cb(scrim, onSyncDialogScrimClicked, LV_EVENT_CLICKED, context);
+    context->syncDialogScrim = scrim;
+    context->syncDialogOpenedAt = lv_tick_get();
+
+    lv_obj_t* card = lv_obj_create(scrim);
+    lv_obj_remove_style_all(card);
+    lv_obj_set_clickable(card, true);
+    lv_obj_set_scrollable(card, false);
+    lv_obj_set_pos(card, cardX, cardY);
+    lv_obj_set_size(card, cardW, cardH);
+    lv_obj_set_style_radius(card, 0, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(card, context->surfaces.weekdayCell, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(card, OPA_FULL, LV_PART_MAIN);
+    lv_obj_set_style_border_width(card, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(card, ink, LV_PART_MAIN);
+    lv_obj_set_style_border_opa(card, 40, LV_PART_MAIN);
+    lv_obj_set_style_shadow_width(card, 24, LV_PART_MAIN);
+    lv_obj_set_style_shadow_offset_y(card, 6, LV_PART_MAIN);
+    lv_obj_set_style_shadow_color(card, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_shadow_opa(card, 140, LV_PART_MAIN);
+
+    createDayLabel(card, "Sync status", 12, 8, 0, 0, defaultFont, ink, OPA_FULL);
+
+    constexpr int BTN_H = 44;
+    const int buttonY = cardH - 10 - BTN_H;
+    const int statusY = 46;
+    const int statusH = std::max(40, buttonY - 8 - statusY);
+    lv_obj_t* statusBox = createDayBox(card, 12, statusY, cardW - 24, statusH);
+    lv_obj_set_style_bg_color(statusBox, context->surfaces.nightCell, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(statusBox, OPA_FULL, LV_PART_MAIN);
+    lv_obj_set_style_border_width(statusBox, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(statusBox, ink, LV_PART_MAIN);
+    lv_obj_set_style_border_opa(statusBox, 45, LV_PART_MAIN);
+    lv_obj_set_scrollable(statusBox, true);
+    lv_obj_set_scroll_dir(statusBox, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(statusBox, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_t* statusLabel =
+        createDayLabel(statusBox, syncDialogStatusText(context).c_str(), 8, 8, cardW - 24 - 24, 0, smallFont, ink, 230);
+    lv_label_set_long_mode(statusLabel, LV_LABEL_LONG_MODE_WRAP);
+    context->syncDialogStatusLabel = statusLabel;
+
+    const int buttonW = std::max(80, (cardW - 24 - 8) / 2);
+    context->syncDialogSyncButton =
+        watchButton(card, context->caldavBusy ? "Syncing..." : "Sync now", cardW - 12 - buttonW, buttonY, buttonW, BTN_H,
+                    primary, inkOn(primary), defaultFont, onSyncDialogSyncClicked, context);
+    watchButton(card, "Close", 12, buttonY, buttonW, BTN_H, context->surfaces.nightCell, ink, defaultFont,
+                onSyncDialogCloseClicked, context);
+}
+
+void buildWatchPagerBar(RosePlannerContext* context) {
+    lv_obj_t* bar = context->watchPagerBar;
+    if (bar == nullptr) return;
+    lv_obj_clean(bar);
+    lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_all(bar, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_column(bar, 4, LV_PART_MAIN);
+
+    const lv_font_t* iconFont = lvgl_get_shared_icon_default_font();
+    const lv_font_t* defaultFont = lvgl_get_text_font(FONT_SIZE_DEFAULT);
+    const lv_color_t ink = context->surfaces.ink;
+    const lv_color_t primary = context->surfaces.primary;
+
+    bool periodNav = context->view == PlannerView::Month || context->view == PlannerView::Week;
+    int page = 0;
+    int pages = 1;
+    std::string centerText = "Today";
+    lv_event_cb_t centerCallback = onWatchNoop;
+
+    if (periodNav) {
+        centerText = "Today";
+        centerCallback = onToday;
+    } else if (context->view == PlannerView::Calendars) {
+        if (context->caldavFormOpen) {
+            pages = 3;
+            page = context->watchAccountPage;
+            static constexpr const char* NAMES[3] = {"Provider", "Connection", "Connect"};
+            centerText = std::string(NAMES[std::max(0, std::min(2, page))]) + " " + std::to_string(page + 1) + "/" + std::to_string(pages);
+        } else {
+            pages = std::max(1, (static_cast<int>(context->data.calendars.size()) + 1) / 2);
+            page = context->watchCalendarsPage;
+            centerText = std::to_string(page + 1) + " / " + std::to_string(pages);
+        }
+    } else if (context->view == PlannerView::Options) {
+        pages = 3;
+        page = context->watchOptionsPage;
+        static constexpr const char* NAMES[3] = {"Display", "Alerts", "Calendars"};
+        centerText = std::string(NAMES[std::max(0, std::min(2, page))]) + " " + std::to_string(page + 1) + "/" + std::to_string(pages);
+    }
+
+    lv_obj_t* prev = watchButton(bar, LVGL_ICON_SHARED_KEYBOARD_ARROW_LEFT, 0, 0, WATCH_BAR_H, WATCH_BAR_H,
+                                 context->surfaces.weekdayCell, ink, iconFont, periodNav ? onPrevious : onWatchPagePrev,
+                                 context);
+    lv_obj_set_flex_grow(prev, 0);
+    if (!periodNav && page <= 0) {
+        lv_obj_add_state(prev, LV_STATE_DISABLED);
+        lv_obj_set_style_opa(prev, 90, LV_PART_MAIN);
+    }
+
+    lv_obj_t* center = watchButton(bar, centerText.c_str(), 0, 0, 10, WATCH_BAR_H,
+                                   periodNav ? primary : context->surfaces.weekdayCell,
+                                   periodNav ? inkOn(primary) : ink, defaultFont, centerCallback, context);
+    lv_obj_set_flex_grow(center, 1);
+    lv_obj_set_height(center, WATCH_BAR_H);
+    lv_obj_t* centerLabel = lv_obj_get_child(center, 0);
+    if (centerLabel != nullptr) {
+        lv_label_set_long_mode(centerLabel, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_width(centerLabel, LV_PCT(100));
+        lv_obj_set_style_text_align(centerLabel, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    }
+
+    lv_obj_t* next = watchButton(bar, LVGL_ICON_SHARED_KEYBOARD_ARROW_RIGHT, 0, 0, WATCH_BAR_H, WATCH_BAR_H,
+                                 periodNav ? context->surfaces.weekdayCell : primary,
+                                 periodNav ? ink : inkOn(primary), iconFont,
+                                 periodNav ? onNext : onWatchPageNext, context);
+    lv_obj_set_flex_grow(next, 0);
+    if (!periodNav && page + 1 >= pages) {
+        lv_obj_add_state(next, LV_STATE_DISABLED);
+        lv_obj_set_style_opa(next, 90, LV_PART_MAIN);
+    }
+}
+
+void buildWatchToolbar(RosePlannerContext* context, lv_obj_t* parent, int width) {
+    const lv_font_t* iconFont = lvgl_get_shared_icon_default_font();
+    const lv_font_t* defaultFont = lvgl_get_text_font(FONT_SIZE_DEFAULT);
+    const lv_color_t ink = context->surfaces.ink;
+
+    lv_obj_t* bar = createDayBox(parent, 0, 0, width, WATCH_BAR_H);
+    lv_obj_set_size(bar, LV_PCT(100), WATCH_BAR_H);
+    lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_all(bar, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_column(bar, 4, LV_PART_MAIN);
+    context->watchToolbar = bar;
+
+    context->watchNavButton = watchButton(bar, LVGL_ICON_SHARED_CLOSE, 0, 0, WATCH_BAR_H, WATCH_BAR_H,
+                                          context->surfaces.weekdayCell, ink, iconFont, onToolbarNav, context);
+    lv_obj_set_flex_grow(context->watchNavButton, 0);
+
+    context->watchTitleButton = createDayBox(bar, 0, 0, 10, WATCH_BAR_H);
+    lv_obj_set_clickable(context->watchTitleButton, true);
+    lv_obj_add_event_cb(context->watchTitleButton, onOpenViewMenu, LV_EVENT_CLICKED, context);
+    lv_obj_set_flex_grow(context->watchTitleButton, 1);
+    lv_obj_set_height(context->watchTitleButton, WATCH_BAR_H);
+    context->watchTitleLabel = lv_label_create(context->watchTitleButton);
+    lv_label_set_text(context->watchTitleLabel, "RosePlanner");
+    lv_label_set_long_mode(context->watchTitleLabel, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_width(context->watchTitleLabel, LV_PCT(100));
+    lv_obj_set_style_text_align(context->watchTitleLabel, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_set_style_text_font(context->watchTitleLabel, defaultFont, LV_PART_MAIN);
+    lv_obj_set_style_text_color(context->watchTitleLabel, ink, LV_PART_MAIN);
+    lv_obj_center(context->watchTitleLabel);
+
+    context->watchQuickAddButton = watchButton(bar, LVGL_ICON_SHARED_ADD, 0, 0, WATCH_BAR_H, WATCH_BAR_H,
+                                               context->surfaces.weekdayCell, ink, iconFont, onQuickAddShortcut, context);
+    lv_obj_set_flex_grow(context->watchQuickAddButton, 0);
+
+    context->watchMenuButton = watchButton(bar, LVGL_ICON_SHARED_MORE_VERT, 0, 0, WATCH_BAR_H, WATCH_BAR_H,
+                                           context->surfaces.weekdayCell, ink, iconFont, onOpenViewMenu, context);
+    lv_obj_set_flex_grow(context->watchMenuButton, 0);
+}
+
+void buildWatchDayHours(RosePlannerContext* context, int width, int bodyY, int bodyH,
+                        const std::vector<PlannerItem>& items) {
+    const lv_font_t* smallFont = lvgl_get_text_font(FONT_SIZE_SMALL);
+    const int smallH = static_cast<int>(lvgl_get_text_font_height(FONT_SIZE_SMALL));
+    const lv_color_t ink = context->surfaces.ink;
+    constexpr int GAP = 4;
+    const int colW = (width - GAP) / 2;
+    const int rowH = std::max(34, (bodyH - (board::DAY_PANEL_COUNT / 2 - 1) * GAP) / (board::DAY_PANEL_COUNT / 2));
+    const bool selectedIsToday = context->selected == context->today;
+
+    for (int panelIndex = 0; panelIndex < board::DAY_PANEL_COUNT; ++panelIndex) {
+        const int column = panelIndex % 2;
+        const int row = panelIndex / 2;
+        lv_obj_t* panel = createDayBox(context->dayPanel, column * (colW + GAP), bodyY + row * (rowH + GAP), colW,
+                                       rowH);
+        const bool dayBand = board::isDayPanel(panelIndex, context->dayStartMinutes, context->dayEndMinutes);
+        lv_obj_set_style_bg_color(panel, dayBand ? context->surfaces.weekdayCell : context->surfaces.nightCell,
+                                  LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(panel, OPA_FULL, LV_PART_MAIN);
+        if (selectedIsToday && panelIndex == context->nowPanel) {
+            lv_obj_set_style_border_width(panel, 2, LV_PART_MAIN);
+            lv_obj_set_style_border_color(panel, context->surfaces.primary, LV_PART_MAIN);
+            lv_obj_set_style_border_opa(panel, OPA_FULL, LV_PART_MAIN);
+        }
+        createDayLabel(panel, board::dayPanelLabel(panelIndex), 8, (rowH - smallH) / 2, 0, 0, smallFont, ink,
+                       dayBand ? OPA_FULL : 210);
+
+        std::vector<const PlannerItem*> panelItems;
+        for (const PlannerItem& item : items) {
+            if (item.kind == PlannerItemKind::Note) continue;
+            if (!isCalendarVisible(context, item.calendarId)) continue;
+            if (board::dayPanelForMinutes(item.startMinutes) == panelIndex) panelItems.push_back(&item);
+        }
+        if (panelItems.empty()) continue;
+        std::stable_sort(panelItems.begin(), panelItems.end(), [](const PlannerItem* left, const PlannerItem* right) {
+            return startOrLate(*left) < startOrLate(*right);
+        });
+        constexpr int SIZE = 7;
+        constexpr int SQUARE_GAP = 2;
+        const int shown = std::min(static_cast<int>(panelItems.size()), 3);
+        int x = colW - 8 - shown * SIZE - (shown - 1) * SQUARE_GAP;
+        const int y = (rowH - SIZE) / 2;
+        for (int index = 0; index < shown; ++index) {
+            createItemSquare(context, panel, *panelItems[static_cast<size_t>(index)], x, y, SIZE, false);
+            x += SIZE + SQUARE_GAP;
+        }
+    }
+}
+
+void buildWatchDayAgenda(RosePlannerContext* context, int width, int bodyY, int bodyH,
+                         const std::vector<PlannerItem>& items) {
+    const lv_font_t* smallFont = lvgl_get_text_font(FONT_SIZE_SMALL);
+    const lv_font_t* defaultFont = lvgl_get_text_font(FONT_SIZE_DEFAULT);
+    const lv_font_t* iconFont = lvgl_get_shared_icon_default_font();
+    const int iconH = static_cast<int>(lvgl_get_shared_icon_default_font_height());
+    const lv_color_t ink = context->surfaces.ink;
+    const lv_color_t primary = context->surfaces.primary;
+
+    constexpr int QUICK_H = 44;
+    constexpr int ADD_H = 44;
+    constexpr int BTN_W = 48;
+    context->quickAddInput = createDayTextArea(context, context->dayPanel, 0, bodyY, width - BTN_W - 4, QUICK_H, true,
+                                               "Quick add or / for actions", 140);
+    watchButton(context->dayPanel, "+", width - BTN_W, bodyY, BTN_W, QUICK_H, primary, inkOn(primary), defaultFont,
+                onQuickAddSubmit, context);
+
+    const int addY = bodyY + bodyH - ADD_H;
+    if (addY > bodyY + QUICK_H + 4) {
+        watchButton(context->dayPanel, "+ Add", 0, addY, width, ADD_H, primary, inkOn(primary), defaultFont,
+                    onAddItemClicked, context);
+    } else {
+        return;
+    }
+
+    const int listY = bodyY + QUICK_H + 4;
+    const int listH = addY - 4 - listY;
+    if (listH <= 20) return;
+    lv_obj_t* body = createDayBox(context->dayPanel, 0, listY, width, listH);
+    lv_obj_set_scrollable(body, true);
+    lv_obj_set_scroll_dir(body, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(body, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(body, 4, LV_PART_MAIN);
+    const int rowW = width - 2;
+    constexpr int ROW_H = 64;
+
+    auto addSection = [&](const char* title, int count) {
+        char text[48] {};
+        snprintf(text, sizeof(text), "%s (%d)", title, count);
+        lv_obj_t* label = lv_label_create(body);
+        lv_label_set_text(label, text);
+        lv_obj_set_size(label, rowW, 28);
+        lv_obj_set_style_pad_left(label, 4, LV_PART_MAIN);
+        lv_obj_set_style_text_font(label, smallFont, LV_PART_MAIN);
+        lv_obj_set_style_text_color(label, ink, LV_PART_MAIN);
+        lv_obj_set_style_text_opa(label, 190, LV_PART_MAIN);
+    };
+    auto addEmpty = [&](const char* text) {
+        lv_obj_t* label = lv_label_create(body);
+        lv_label_set_text(label, text);
+        lv_obj_set_size(label, rowW, 28);
+        lv_obj_set_style_pad_left(label, 8, LV_PART_MAIN);
+        lv_obj_set_style_text_font(label, smallFont, LV_PART_MAIN);
+        lv_obj_set_style_text_color(label, ink, LV_PART_MAIN);
+        lv_obj_set_style_text_opa(label, 140, LV_PART_MAIN);
+    };
+    auto addRow = [&](int itemIndex, bool note) {
+        const PlannerItem& item = items[static_cast<size_t>(itemIndex)];
+        const lv_color_t color = swatchColor(item.color);
+        const bool eventRow = !note && item.kind == PlannerItemKind::Event;
+        lv_obj_t* row = createDayBox(body, 0, 0, rowW, ROW_H);
+        lv_obj_set_clickable(row, true);
+        lv_obj_set_style_radius(row, 0, LV_PART_MAIN);
+        if (note) {
+            lv_obj_set_style_bg_color(row, ink, LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(row, 22, LV_PART_MAIN);
+            lv_obj_set_style_border_width(row, 1, LV_PART_MAIN);
+            lv_obj_set_style_border_color(row, ink, LV_PART_MAIN);
+            lv_obj_set_style_border_opa(row, 45, LV_PART_MAIN);
+        } else if (eventRow) {
+            lv_obj_set_style_bg_color(row, color, LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(row, OPA_FULL, LV_PART_MAIN);
+        } else {
+            lv_obj_set_style_bg_color(row, color, LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(row, item.done ? OPA_TASK_DONE_BG : OPA_TASK_BG, LV_PART_MAIN);
+            lv_obj_set_style_border_width(row, 1, LV_PART_MAIN);
+            lv_obj_set_style_border_color(row, color, LV_PART_MAIN);
+            lv_obj_set_style_border_opa(row, item.done ? 70 : 135, LV_PART_MAIN);
+        }
+        lv_obj_set_user_data(row, reinterpret_cast<void*>(static_cast<uintptr_t>(itemIndex + 1)));
+        lv_obj_add_event_cb(row, onDayRowClicked, LV_EVENT_CLICKED, context);
+        if (note) {
+            lv_obj_t* glyph = lv_label_create(row);
+            lv_label_set_text(glyph, LVGL_ICON_SHARED_EDIT_NOTE);
+            lv_obj_set_style_text_font(glyph, iconFont, LV_PART_MAIN);
+            lv_obj_set_style_text_color(glyph, ink, LV_PART_MAIN);
+            lv_obj_set_style_text_opa(glyph, 200, LV_PART_MAIN);
+            lv_obj_set_pos(glyph, 6, (ROW_H - iconH) / 2);
+        } else if (eventRow) {
+            lv_obj_t* dot = createDayBox(row, 12, (ROW_H - 12) / 2, 12, 12);
+            lv_obj_set_style_bg_color(dot, inkOn(color), LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(dot, 210, LV_PART_MAIN);
+        } else {
+            lv_obj_t* ring = createDayBox(row, 10, (ROW_H - 16) / 2, 16, 16);
+            lv_obj_set_style_border_width(ring, 2, LV_PART_MAIN);
+            lv_obj_set_style_border_color(ring, color, LV_PART_MAIN);
+            lv_obj_set_style_border_opa(ring, OPA_FULL, LV_PART_MAIN);
+            lv_obj_set_style_bg_color(ring, color, LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(ring, item.done ? OPA_FULL : OPA_TRANSP, LV_PART_MAIN);
+        }
+
+        const bool taskDone = item.kind == PlannerItemKind::Task && item.done;
+        lv_obj_t* title = lv_label_create(row);
+        lv_label_set_text(title, item.title.c_str());
+        lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(title, 40, 1);
+        lv_obj_set_size(title, rowW - 46, 32);
+        lv_obj_set_style_text_font(title, defaultFont, LV_PART_MAIN);
+        lv_obj_set_style_text_color(title, eventRow ? inkOn(color) : ink, LV_PART_MAIN);
+        lv_obj_set_style_text_opa(title, taskDone ? 150 : OPA_FULL, LV_PART_MAIN);
+
+        std::string meta;
+        if (note) {
+            meta = item.notes.empty() ? "No note text" : item.notes;
+        } else if (item.startMinutes < 0) {
+            meta = "Anytime  ";
+            meta += item.kind == PlannerItemKind::Event ? "Event" : "Todo";
+        } else {
+            meta = formatTime(item.startMinutes);
+            meta += item.kind == PlannerItemKind::Event ? "  Event" : "  Todo";
+        }
+        if (taskDone) meta += "  Done";
+        lv_obj_t* metaLabel = lv_label_create(row);
+        lv_label_set_text(metaLabel, meta.c_str());
+        lv_label_set_long_mode(metaLabel, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(metaLabel, 40, 33);
+        lv_obj_set_size(metaLabel, rowW - 46, 28);
+        lv_obj_set_style_text_font(metaLabel, smallFont, LV_PART_MAIN);
+        lv_obj_set_style_text_color(metaLabel, eventRow ? inkOn(color) : ink, LV_PART_MAIN);
+        lv_obj_set_style_text_opa(metaLabel, eventRow ? 220 : 170, LV_PART_MAIN);
+    };
+
+    std::vector<int> scheduled;
+    std::vector<int> notes;
+    for (int index = 0; index < static_cast<int>(items.size()); ++index) {
+        const PlannerItem& item = items[static_cast<size_t>(index)];
+        if (!isCalendarVisible(context, item.calendarId)) continue;
+        if (item.kind == PlannerItemKind::Note) notes.push_back(index);
+        else scheduled.push_back(index);
+    }
+    std::stable_sort(scheduled.begin(), scheduled.end(), [&](int leftIndex, int rightIndex) {
+        return startOrLate(items[static_cast<size_t>(leftIndex)]) < startOrLate(items[static_cast<size_t>(rightIndex)]);
+    });
+    addSection("Scheduled", static_cast<int>(scheduled.size()));
+    if (scheduled.empty()) addEmpty("No events or todos");
+    for (int index : scheduled) addRow(index, false);
+    addSection("Notes", static_cast<int>(notes.size()));
+    if (notes.empty()) addEmpty("No notes");
+    for (int index : notes) addRow(index, true);
+}
+
+void buildWatchDayEditor(RosePlannerContext* context, int width, int height) {
+    const lv_font_t* smallFont = lvgl_get_text_font(FONT_SIZE_SMALL);
+    const lv_font_t* defaultFont = lvgl_get_text_font(FONT_SIZE_DEFAULT);
+    const lv_font_t* iconFont = lvgl_get_shared_icon_default_font();
+    const lv_color_t ink = context->surfaces.ink;
+    const lv_color_t primary = context->surfaces.primary;
+    const DayEditState& edit = context->dayEdit;
+    const PlannerItem& draft = edit.draft;
+    const bool isEvent = draft.kind == PlannerItemKind::Event;
+    const bool isNote = draft.kind == PlannerItemKind::Note;
+    const int pageCount = isEvent ? 3 : 2;
+    if (context->watchEditorPage >= pageCount) context->watchEditorPage = pageCount - 1;
+
+    // Pinned action bar: Cancel, title, optional Delete, Save.
+    watchButton(context->dayPanel, LVGL_ICON_SHARED_CLOSE, 0, 0, 44, 44, context->surfaces.weekdayCell, ink, iconFont,
+                onEditorCancel, context);
+    constexpr int SAVE_W = 76;
+    const int saveX = width - SAVE_W;
+    watchButton(context->dayPanel, "Save", saveX, 0, SAVE_W, 44, primary, inkOn(primary), defaultFont, onEditorSave,
+                context);
+    int titleRight = saveX - 4;
+    if (!edit.isNew) {
+        constexpr int DELETE_W = 44;
+        const int deleteX = titleRight - DELETE_W;
+        const lv_color_t danger = swatchColor(5);
+        watchButton(context->dayPanel, LVGL_ICON_SHARED_DELETE, deleteX, 0, DELETE_W, 44, danger, inkOn(danger), iconFont,
+                    onEditorDelete, context);
+        titleRight = deleteX - 4;
+    }
+    lv_obj_t* title = createDayLabel(context->dayPanel, edit.isNew ? "New item" : "Edit item", 50, 8,
+                                     std::max(40, titleRight - 50), 30, defaultFont, ink, OPA_FULL);
+    lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
+
+    // Paged editor. Event: Details / Options / Notes. Task: Details / Options
+    // (Options contains completion, colour and details). Note: Details / Notes.
+    // Every page fits without a scroll container around the text fields.
+    constexpr int TABS_Y = 48;
+    const int tabW = (width - (pageCount - 1) * 4) / pageCount;
+    const char* tabNames[3] = {"Details", "Options", "Notes"};
+    if (isNote) tabNames[1] = "Notes";
+    lv_event_cb_t tabCallbacks[3] = {onWatchEditorDetails, onWatchEditorOptions, onWatchEditorNotes};
+    for (int index = 0; index < pageCount; ++index) {
+        const bool active = context->watchEditorPage == index;
+        lv_obj_t* tab = watchButton(context->dayPanel, tabNames[index], index * (tabW + 4), TABS_Y, tabW, 44,
+                                    active ? primary : context->surfaces.weekdayCell,
+                                    active ? inkOn(primary) : ink, defaultFont, tabCallbacks[index], context);
+        watchStyleChoice(tab, active, context);
+    }
+
+    const int formY = 96;
+    const int formH = height - formY;
+    if (formH <= 20) return;
+    lv_obj_t* form = createDayBox(context->dayPanel, 0, formY, width, formH);
+    constexpr int PAD = 8;
+    const int fieldW = width - 2 * PAD;
+    const int page = context->watchEditorPage;
+
+    auto page0 = [&]() {
+        constexpr int ROW_H = 44;
+        constexpr int ROW_STEP = 50;
+        constexpr int LABEL_W = 86;
+        const int controlX = PAD + LABEL_W;
+        const int controlW = fieldW - LABEL_W;
+        int y = PAD;
+
+        createDayLabel(form, "Title", PAD, y + 8, LABEL_W, 0, smallFont, ink, 205);
+        context->titleInput =
+            createDayTextArea(context, form, controlX, y, controlW, ROW_H, true, "Title", 80);
+        lv_textarea_set_text(context->titleInput, draft.title.c_str());
+        y += ROW_STEP;
+
+        createDayLabel(form, "Type", PAD, y + 8, LABEL_W, 0, smallFont, ink, 205);
+        static constexpr const char* TYPE_NAMES[3] = {"Event", "Todo", "Note"};
+        const int typeW = (controlW - 8) / 3;
+        for (int index = 0; index < 3; ++index) {
+            const bool active = static_cast<int>(draft.kind) == index;
+            lv_obj_t* chip = watchButton(form, TYPE_NAMES[index], controlX + index * (typeW + 4), y, typeW, ROW_H,
+                                         active ? primary : context->surfaces.weekdayCell,
+                                         active ? inkOn(primary) : ink, smallFont, onEditorTypeClicked, context);
+            lv_obj_set_user_data(chip, reinterpret_cast<void*>(static_cast<uintptr_t>(index + 1)));
+            watchStyleChoice(chip, active, context);
+        }
+        y += ROW_STEP;
+
+        createDayLabel(form, "Calendar", PAD, y + 8, LABEL_W, 0, smallFont, ink, 205);
+        const PlannerCalendar* currentCalendar = findCalendar(context->data, draft.calendarId);
+        const std::string calendarName = currentCalendar != nullptr ? currentCalendar->name : "Personal";
+        lv_obj_t* calPrev = watchButton(form, LVGL_ICON_SHARED_KEYBOARD_ARROW_LEFT, controlX, y, 44, ROW_H,
+                                        context->surfaces.weekdayCell, ink, iconFont, onEditorCalendarStep, context);
+        lv_obj_set_user_data(calPrev, reinterpret_cast<void*>(static_cast<uintptr_t>(1)));
+        lv_obj_t* calHolder = createDayBox(form, controlX + 48, y, controlW - 96, ROW_H);
+        lv_obj_t* calLabel = createDayLabel(calHolder, calendarName.c_str(), 0, 0, controlW - 96, 0, smallFont, ink,
+                                            OPA_FULL);
+        lv_label_set_long_mode(calLabel, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_width(calLabel, controlW - 96);
+        lv_obj_set_style_text_align(calLabel, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+        lv_obj_center(calLabel);
+        lv_obj_t* calNext = watchButton(form, LVGL_ICON_SHARED_KEYBOARD_ARROW_RIGHT, controlX + controlW - 44, y, 44,
+                                        ROW_H, context->surfaces.weekdayCell, ink, iconFont, onEditorCalendarStep,
+                                        context);
+        lv_obj_set_user_data(calNext, reinterpret_cast<void*>(static_cast<uintptr_t>(2)));
+        y += ROW_STEP;
+
+        if (!isNote) {
+            createDayLabel(form, "Time", PAD, y + 8, LABEL_W, 0, smallFont, ink, 205);
+            lv_obj_t* minus = watchButton(form, "-", controlX, y, 44, ROW_H, context->surfaces.weekdayCell, ink,
+                                          defaultFont, onEditorTimeStep, context);
+            lv_obj_set_user_data(minus, reinterpret_cast<void*>(static_cast<uintptr_t>(1)));
+            lv_obj_t* timeHolder = createDayBox(form, controlX + 48, y, controlW - 96, ROW_H);
+            lv_obj_t* timeLabel = createDayLabel(timeHolder, formatTime(draft.startMinutes).c_str(), 0, 0,
+                                                 controlW - 96, 0, defaultFont, ink, OPA_FULL);
+            lv_label_set_long_mode(timeLabel, LV_LABEL_LONG_MODE_DOTS);
+            lv_obj_set_width(timeLabel, controlW - 96);
+            lv_obj_set_style_text_align(timeLabel, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+            lv_obj_center(timeLabel);
+            lv_obj_t* plus = watchButton(form, "+", controlX + controlW - 44, y, 44, ROW_H,
+                                         context->surfaces.weekdayCell, ink, defaultFont, onEditorTimeStep, context);
+            lv_obj_set_user_data(plus, reinterpret_cast<void*>(static_cast<uintptr_t>(2)));
+        }
+    };
+
+    auto addSwatches = [&](int gridY) {
+        constexpr int SWATCH_W = 42;
+        constexpr int SWATCH_H = 44;
+        for (int index = 0; index < ROSE_SWATCH_COUNT; ++index) {
+            lv_obj_t* swatch = createDayBox(form, PAD + index * (SWATCH_W + 4), gridY, SWATCH_W, SWATCH_H);
+            lv_obj_set_clickable(swatch, true);
+            lv_obj_set_style_bg_color(swatch, swatchColor(index), LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(swatch, OPA_FULL, LV_PART_MAIN);
+            if (draft.color == index) {
+                lv_obj_set_style_outline_width(swatch, 2, LV_PART_MAIN);
+                lv_obj_set_style_outline_color(swatch, ink, LV_PART_MAIN);
+                lv_obj_set_style_outline_opa(swatch, OPA_FULL, LV_PART_MAIN);
+                lv_obj_set_style_outline_pad(swatch, 2, LV_PART_MAIN);
+            }
+            lv_obj_set_user_data(swatch, reinterpret_cast<void*>(static_cast<uintptr_t>(index + 1)));
+            lv_obj_set_state(swatch, LV_STATE_CHECKED, draft.color == index);
+            lv_obj_add_event_cb(swatch, onEditorColorClicked, LV_EVENT_CLICKED, context);
+        }
+    };
+
+    if (page == 0) {
+        page0();
+    } else if (isEvent && page == 1) {
+        // Reminder presets in a three-column grid, then the colour row.
+        createDayLabel(form, "Reminder", PAD, PAD, fieldW, 0, smallFont, ink, 205);
+        const int gridY = PAD + 30;
+        const int chipW = (fieldW - 8) / 3;
+        for (int index = 0; index < REMINDER_PRESET_COUNT; ++index) {
+            const int preset = REMINDER_PRESETS[index];
+            const bool active = draft.reminderMinutes == preset;
+            const int column = index % 3;
+            const int row = index / 3;
+            lv_obj_t* chip = watchButton(form, reminderPresetLabel(preset), PAD + column * (chipW + 4),
+                                         gridY + row * 48, chipW, 44,
+                                         active ? primary : context->surfaces.weekdayCell,
+                                         active ? inkOn(primary) : ink, smallFont, onEditorReminderClicked, context);
+            lv_obj_set_user_data(chip, reinterpret_cast<void*>(static_cast<uintptr_t>(index + 1)));
+            watchStyleChoice(chip, active, context);
+        }
+        const int colorLabelY = gridY + 3 * 48 - 4 + 4;
+        createDayLabel(form, "Color", PAD, colorLabelY, fieldW, 0, smallFont, ink, 205);
+        addSwatches(colorLabelY + 30);
+    } else if (page == 1) {
+        if (isNote) {
+            context->notesInput = createDayTextArea(context, form, PAD, PAD, fieldW, formH - 2 * PAD, false,
+                                                    "Write a note...", 800);
+            lv_textarea_set_text(context->notesInput, draft.notes.c_str());
+        } else {
+            // Task options: completion, colour, details.
+            int y = PAD;
+            lv_obj_t* doneButton = watchButton(form, draft.done ? "Completed: On" : "Completed: Off", PAD, y, fieldW,
+                                               44, draft.done ? primary : context->surfaces.weekdayCell,
+                                               draft.done ? inkOn(primary) : ink, defaultFont, onEditorDoneToggled,
+                                               context);
+            watchStyleChoice(doneButton, draft.done, context);
+            y += 50;
+            createDayLabel(form, "Color", PAD, y, fieldW, 0, smallFont, ink, 205);
+            y += 30;
+            addSwatches(y);
+            y += 50;
+            createDayLabel(form, "Details", PAD, y, fieldW, 0, smallFont, ink, 205);
+            y += 30;
+            const int notesH = std::max(44, formH - y - PAD);
+            context->notesInput = createDayTextArea(context, form, PAD, y, fieldW, notesH, false,
+                                                    "Add details (optional)", 800);
+            lv_textarea_set_text(context->notesInput, draft.notes.c_str());
+        }
+    } else {
+        // Event notes page.
+        createDayLabel(form, "Notes", PAD, PAD, fieldW, 0, smallFont, ink, 205);
+        const int notesY = PAD + 30;
+        context->notesInput = createDayTextArea(context, form, PAD, notesY, fieldW, formH - notesY - PAD, false,
+                                                "Add details (optional)", 800);
+        lv_textarea_set_text(context->notesInput, draft.notes.c_str());
+    }
+}
+
+void buildWatchDayPanel(RosePlannerContext* context, int width, int height) {
+    releaseKeyboard();
+    context->titleInput = nullptr;
+    context->notesInput = nullptr;
+    context->quickAddInput = nullptr;
+    lv_obj_clean(context->dayPanel);
+    context->nowPanel = board::dayPanelForMinutes(minutesSinceMidnightLocal());
+
+    if (context->dayEdit.active) {
+        buildWatchDayEditor(context, width, height);
+        return;
+    }
+
+    const lv_font_t* defaultFont = lvgl_get_text_font(FONT_SIZE_DEFAULT);
+    const lv_font_t* iconFont = lvgl_get_shared_icon_default_font();
+    const lv_color_t ink = context->surfaces.ink;
+    const lv_color_t primary = context->surfaces.primary;
+    constexpr int BAR = 44;
+
+    // Day navigation and the Agenda / Hours page tabs share one compact row.
+    watchButton(context->dayPanel, LVGL_ICON_SHARED_KEYBOARD_ARROW_LEFT, 0, 0, BAR, BAR,
+                context->surfaces.weekdayCell, ink, iconFont, onPrevious, context);
+    const int tabW = (width - 2 * BAR - 3 * 4) / 2;
+    lv_obj_t* agendaTab = watchButton(context->dayPanel, "Agenda", BAR + 4, 0, tabW, BAR,
+                                      context->watchDayPage == 0 ? primary : context->surfaces.weekdayCell,
+                                      context->watchDayPage == 0 ? inkOn(primary) : ink, defaultFont, onWatchDayAgenda,
+                                      context);
+    watchStyleChoice(agendaTab, context->watchDayPage == 0, context);
+    lv_obj_t* hoursTab = watchButton(context->dayPanel, "Hours", BAR + 4 + tabW + 4, 0, tabW, BAR,
+                                     context->watchDayPage == 1 ? primary : context->surfaces.weekdayCell,
+                                     context->watchDayPage == 1 ? inkOn(primary) : ink, defaultFont, onWatchDayHours,
+                                     context);
+    watchStyleChoice(hoursTab, context->watchDayPage == 1, context);
+    watchButton(context->dayPanel, LVGL_ICON_SHARED_KEYBOARD_ARROW_RIGHT, width - BAR, 0, BAR, BAR,
+                context->surfaces.weekdayCell, ink, iconFont, onNext, context);
+
+    const int bodyY = BAR + 4;
+    const int bodyH = height - bodyY;
+    if (bodyH <= 20) return;
+    const std::vector<PlannerItem>& items = itemsForDate(context, context->selected);
+    if (context->watchDayPage == 1) {
+        buildWatchDayHours(context, width, bodyY, bodyH, items);
+    } else {
+        buildWatchDayAgenda(context, width, bodyY, bodyH, items);
+    }
+}
+
+void buildWatchCalendarsList(RosePlannerContext* context, int width, int height) {
+    const lv_font_t* smallFont = lvgl_get_text_font(FONT_SIZE_SMALL);
+    const lv_font_t* defaultFont = lvgl_get_text_font(FONT_SIZE_DEFAULT);
+    const lv_font_t* iconFont = lvgl_get_shared_icon_default_font();
+    const int iconH = static_cast<int>(lvgl_get_shared_icon_default_font_height());
+    const lv_color_t ink = context->surfaces.ink;
+    const lv_color_t primary = context->surfaces.primary;
+
+    const int contentW = width - 2 * WATCH_PAD;
+    const int iconY = WATCH_PAD + (44 - iconH) / 2;
+    createDayLabel(context->calendarsPanel, LVGL_ICON_SHARED_CALENDAR_MONTH, WATCH_PAD, iconY, 0, 0, iconFont, ink,
+                   OPA_FULL);
+    const std::string calendarCount = std::to_string(context->data.calendars.size());
+    createDayLabel(context->calendarsPanel, calendarCount.c_str(), WATCH_PAD + 44, WATCH_PAD + 4, 0, 0, defaultFont, ink,
+                   OPA_FULL);
+
+    int actionX = width - WATCH_PAD - 44;
+    watchButton(context->calendarsPanel, LVGL_ICON_SHARED_ADD, actionX, WATCH_PAD, 44, 44, primary, inkOn(primary),
+                iconFont, onCalendarAddClicked, context);
+    actionX -= 48;
+    watchButton(context->calendarsPanel, LVGL_ICON_SHARED_CLOUD, actionX, WATCH_PAD, 44, 44,
+                context->surfaces.weekdayCell, ink, iconFont, onCaldavAddAccountClicked, context);
+    if (!context->data.accounts.empty()) {
+        actionX -= 48;
+        watchButton(context->calendarsPanel, LVGL_ICON_SHARED_REFRESH, actionX, WATCH_PAD, 44, 44,
+                    context->surfaces.weekdayCell, ink, iconFont, onCaldavSyncClicked, context);
+    }
+
+    int listTop = WATCH_PAD + 50;
+    if (!context->syncStatus.empty()) {
+        lv_obj_t* status = createDayLabel(context->calendarsPanel, context->syncStatus.c_str(), WATCH_PAD,
+                                          WATCH_PAD + 46, contentW, 28, smallFont, ink, 215);
+        lv_label_set_long_mode(status, LV_LABEL_LONG_MODE_DOTS);
+        listTop = WATCH_PAD + 80;
+    }
+
+    constexpr int PER_PAGE = 2;
+    constexpr int CARD_H = 108;
+    constexpr int CARD_GAP = 8;
+    const int page = context->watchCalendarsPage;
+    const int first = page * PER_PAGE;
+    const int total = static_cast<int>(context->data.calendars.size());
+    const uint32_t effectiveDefault = targetCalendarForNewItems(context);
+
+    for (int slot = 0; slot < PER_PAGE; ++slot) {
+        const int index = first + slot;
+        if (index >= total) break;
+        const int y = listTop + slot * (CARD_H + CARD_GAP);
+        if (y + CARD_H > height - WATCH_PAD + 2) break;
+        const PlannerCalendar& calendar = context->data.calendars[static_cast<size_t>(index)];
+        lv_obj_t* card = watchCard(context->calendarsPanel, WATCH_PAD, y, contentW, CARD_H, context);
+
+        lv_obj_t* swatch = createDayBox(card, 10, 8, 20, 20);
+        lv_obj_set_style_bg_color(swatch, swatchColor(calendar.color), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(swatch, calendar.visible ? OPA_FULL : 80, LV_PART_MAIN);
+        if (!calendar.visible) {
+            lv_obj_set_style_border_width(swatch, 1, LV_PART_MAIN);
+            lv_obj_set_style_border_color(swatch, ink, LV_PART_MAIN);
+            lv_obj_set_style_border_opa(swatch, 90, LV_PART_MAIN);
+        }
+        lv_obj_set_clickable(swatch, true);
+        lv_obj_set_user_data(swatch, reinterpret_cast<void*>(static_cast<uintptr_t>(calendar.id)));
+        lv_obj_add_event_cb(swatch, onCalendarEditClicked, LV_EVENT_CLICKED, context);
+
+        lv_obj_t* name = lv_label_create(card);
+        lv_label_set_text(name, calendar.name.c_str());
+        lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(name, 38, 2);
+        lv_obj_set_size(name, contentW - 46, 30);
+        lv_obj_set_style_text_font(name, defaultFont, LV_PART_MAIN);
+        lv_obj_set_style_text_color(name, ink, LV_PART_MAIN);
+        lv_obj_set_style_text_opa(name, calendar.visible ? OPA_FULL : 150, LV_PART_MAIN);
+
+        const size_t itemCount = countCalendarItems(context->data, calendar.id);
+        std::string info;
+        if (calendar.accountId == PLANNER_LOCAL_ACCOUNT_ID) {
+            info = "Local";
+        } else {
+            const PlannerAccount* account = findAccount(context->data, calendar.accountId);
+            info = account != nullptr ? account->name : "Remote";
+            if (account != nullptr && loadAccountProvider(context, account->id) == 2) info += " - ICS";
+            else info += calendar.readOnly ? " - read-only" : " - CalDAV";
+        }
+        info += " - " + std::to_string(itemCount) + (itemCount == 1 ? " item" : " items");
+        if (calendar.id == effectiveDefault) info += " - default";
+        if (!calendar.visible) info += " - hidden";
+        lv_obj_t* infoLabel = lv_label_create(card);
+        lv_label_set_text(infoLabel, info.c_str());
+        lv_label_set_long_mode(infoLabel, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(infoLabel, 10, 32);
+        lv_obj_set_size(infoLabel, contentW - 20, 28);
+        lv_obj_set_style_text_font(infoLabel, smallFont, LV_PART_MAIN);
+        lv_obj_set_style_text_color(infoLabel, ink, LV_PART_MAIN);
+        lv_obj_set_style_text_opa(infoLabel, 170, LV_PART_MAIN);
+
+        constexpr int BTN = 44;
+        constexpr int BTN_Y = 60;
+        constexpr int DEFAULT_W = 112;
+        const bool canDelete = calendar.id != PLANNER_DEFAULT_CALENDAR_ID &&
+            calendar.accountId == PLANNER_LOCAL_ACCOUNT_ID && itemCount == 0;
+        const bool isDefault = calendar.id == effectiveDefault;
+
+        int buttonX = 8;
+        lv_obj_t* defaultButton = watchButton(card, "Default", buttonX, BTN_Y, DEFAULT_W, BTN, context->surfaces.weekdayCell,
+                                              ink, smallFont, onCalendarDefaultClicked, context);
+        lv_obj_set_user_data(defaultButton, reinterpret_cast<void*>(static_cast<uintptr_t>(calendar.id)));
+        watchStyleChoice(defaultButton, isDefault, context);
+        buttonX += DEFAULT_W + 6;
+
+        lv_obj_t* editButton = watchButton(card, LVGL_ICON_SHARED_EDIT, buttonX, BTN_Y, BTN, BTN,
+                                           context->surfaces.weekdayCell, ink, iconFont, onCalendarEditClicked, context);
+        lv_obj_set_user_data(editButton, reinterpret_cast<void*>(static_cast<uintptr_t>(calendar.id)));
+        buttonX += BTN + 4;
+
+        lv_obj_t* toggle = watchButton(card, calendar.visible ? LVGL_ICON_SHARED_CHECK : LVGL_ICON_SHARED_CLOSE, buttonX,
+                                       BTN_Y, BTN, BTN,
+                                       calendar.visible ? context->surfaces.weekdayCell : context->surfaces.nightCell,
+                                       ink, iconFont, onCalendarToggleClicked, context);
+        lv_obj_set_user_data(toggle, reinterpret_cast<void*>(static_cast<uintptr_t>(calendar.id)));
+        buttonX += BTN + 4;
+
+        if (canDelete) {
+            const lv_color_t danger = swatchColor(5);
+            lv_obj_t* removeButton = watchButton(card, LVGL_ICON_SHARED_DELETE, buttonX, BTN_Y, BTN, BTN, danger,
+                                                 inkOn(danger), iconFont, onCalendarDeleteClicked, context);
+            lv_obj_set_user_data(removeButton, reinterpret_cast<void*>(static_cast<uintptr_t>(calendar.id)));
+        }
+    }
+}
+
+void buildWatchCalendarEditor(RosePlannerContext* context, int width, int height) {
+    (void)height;
+    const lv_font_t* smallFont = lvgl_get_text_font(FONT_SIZE_SMALL);
+    const lv_font_t* defaultFont = lvgl_get_text_font(FONT_SIZE_DEFAULT);
+    const lv_font_t* iconFont = lvgl_get_shared_icon_default_font();
+    const lv_color_t ink = context->surfaces.ink;
+    const lv_color_t primary = context->surfaces.primary;
+    const int contentW = width - 2 * WATCH_PAD;
+
+    createDayLabel(context->calendarsPanel, "Edit calendar", WATCH_PAD, WATCH_PAD + 8, 0, 0, defaultFont, ink,
+                   OPA_FULL);
+    watchButton(context->calendarsPanel, LVGL_ICON_SHARED_CHECK, width - WATCH_PAD - 44, WATCH_PAD, 44, 44, primary,
+                inkOn(primary), iconFont, onCalendarEditSaveClicked, context);
+    watchButton(context->calendarsPanel, LVGL_ICON_SHARED_CLOSE, width - WATCH_PAD - 44 - 48, WATCH_PAD, 44, 44,
+                context->surfaces.weekdayCell, ink, iconFont, onCalendarEditCancelClicked, context);
+
+    context->calendarNameInput = createDayTextArea(context, context->calendarsPanel, WATCH_PAD, WATCH_PAD + 52,
+                                                   contentW, 48, true, "Calendar name", 80);
+    lv_textarea_set_text(context->calendarNameInput, context->calendarEditName.c_str());
+
+    createDayLabel(context->calendarsPanel, "Color", WATCH_PAD, WATCH_PAD + 112, 0, 0, smallFont, ink, 205);
+    lv_obj_t* grid = createDayBox(context->calendarsPanel, WATCH_PAD, WATCH_PAD + 148, contentW, 106);
+    lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_style_pad_all(grid, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_row(grid, 10, LV_PART_MAIN);
+    lv_obj_set_style_pad_column(grid, 10, LV_PART_MAIN);
+    constexpr int SWATCH = 48;
+    for (int index = 0; index < ROSE_SWATCH_COUNT; ++index) {
+        lv_obj_t* swatch = createDayBox(grid, 0, 0, SWATCH, SWATCH);
+        lv_obj_set_clickable(swatch, true);
+        lv_obj_set_style_bg_color(swatch, swatchColor(index), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(swatch, OPA_FULL, LV_PART_MAIN);
+        if (context->calendarEditColor == index) {
+            lv_obj_set_style_outline_width(swatch, 3, LV_PART_MAIN);
+            lv_obj_set_style_outline_color(swatch, ink, LV_PART_MAIN);
+            lv_obj_set_style_outline_opa(swatch, OPA_FULL, LV_PART_MAIN);
+            lv_obj_set_style_outline_pad(swatch, 2, LV_PART_MAIN);
+        }
+        lv_obj_set_user_data(swatch, reinterpret_cast<void*>(static_cast<uintptr_t>(index + 1)));
+        lv_obj_set_state(swatch, LV_STATE_CHECKED, context->calendarEditColor == index);
+        lv_obj_add_event_cb(swatch, onCalendarEditColorClicked, LV_EVENT_CLICKED, context);
+    }
+    lv_obj_update_layout(context->calendarsPanel);
+}
+
+void buildWatchAccountForm(RosePlannerContext* context, int width, int height) {
+    const lv_font_t* smallFont = lvgl_get_text_font(FONT_SIZE_SMALL);
+    const lv_font_t* defaultFont = lvgl_get_text_font(FONT_SIZE_DEFAULT);
+    const lv_color_t ink = context->surfaces.ink;
+    const lv_color_t primary = context->surfaces.primary;
+    const int contentW = width - 2 * WATCH_PAD;
+    const int page = context->watchAccountPage;
+    const int provider = context->caldavDraftProvider;
+    const bool ics = provider == 2;
+    const bool parden = provider == 1;
+
+    if (page == 0) {
+        createDayLabel(context->calendarsPanel, "Provider", WATCH_PAD, WATCH_PAD, 0, 0, smallFont, ink, 205);
+        static constexpr const char* NAMES[3] = {"PARDEN", "Custom", "ICS"};
+        static constexpr const char* DESCRIPTIONS[3] = {
+            "Loelin cloudflared calendar server",
+            "Your own Radicale-style CalDAV server",
+            "Read-only public HTTPS .ics feed",
+        };
+        static constexpr lv_event_cb_t CALLBACKS[3] = {onCaldavPardenClicked, onCaldavCustomClicked, onCaldavIcsClicked};
+        const int activeIndex = provider == 1 ? 0 : (provider == 2 ? 2 : 1);
+        constexpr int CARD_H = 84;
+        constexpr int CARD_GAP = 6;
+        int y = WATCH_PAD + 34;
+        for (int index = 0; index < 3; ++index) {
+            const bool active = index == activeIndex;
+            const lv_color_t bg = active ? primary : context->surfaces.weekdayCell;
+            const lv_color_t fg = active ? inkOn(primary) : ink;
+            lv_obj_t* card = createDayBox(context->calendarsPanel, WATCH_PAD, y, contentW, CARD_H);
+            lv_obj_set_style_radius(card, 0, LV_PART_MAIN);
+            lv_obj_set_style_bg_color(card, bg, LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(card, OPA_FULL, LV_PART_MAIN);
+            lv_obj_set_clickable(card, true);
+            lv_obj_add_event_cb(card, CALLBACKS[index], LV_EVENT_CLICKED, context);
+            createDayLabel(card, NAMES[index], 10, 4, contentW - 20, 30, defaultFont, fg, OPA_FULL);
+            lv_obj_t* desc = createDayLabel(card, DESCRIPTIONS[index], 10, 42, contentW - 20, 28, smallFont, fg,
+                                            active ? 230 : 175);
+            lv_label_set_long_mode(desc, LV_LABEL_LONG_MODE_DOTS);
+            y += CARD_H + CARD_GAP;
+        }
+        return;
+    }
+
+    if (page == 1) {
+        // Connection fields in inline rows. No scrolling around text inputs:
+        // the URL/credential rows fit the watch panel directly.
+        constexpr int ROW_H = 44;
+        constexpr int ROW_STEP = 50;
+        constexpr int LABEL_W = 142;
+        const int inputX = WATCH_PAD + LABEL_W + 6;
+        const int inputW = width - WATCH_PAD - inputX;
+        int y = WATCH_PAD;
+
+        if (ics) {
+            createDayLabel(context->calendarsPanel, "ICS URL", WATCH_PAD, y + 8, LABEL_W, 0, smallFont, ink, 205);
+            context->caldavUrlInput = createDayTextArea(context, context->calendarsPanel, inputX, y, inputW, ROW_H,
+                                                        true, "https://example.com/calendar.ics", 400);
+            lv_textarea_set_text(context->caldavUrlInput, context->caldavDraftUrl.c_str());
+            y += ROW_STEP + 4;
+            lv_obj_t* help = createDayLabel(context->calendarsPanel,
+                                            "Public HTTPS .ics link. webcal:// becomes HTTPS. Read-only; synced on launch and refresh.",
+                                            WATCH_PAD, y, contentW, 88, smallFont, ink, 165);
+            lv_label_set_long_mode(help, LV_LABEL_LONG_MODE_WRAP);
+        } else {
+            createDayLabel(context->calendarsPanel, "Server URL", WATCH_PAD, y + 8, LABEL_W, 0, smallFont, ink, 205);
+            context->caldavUrlInput = createDayTextArea(context, context->calendarsPanel, inputX, y, inputW, ROW_H,
+                                                        true,
+                                                        parden ? PARDEN_CALDAV_SERVER : "https://your-server.example",
+                                                        400);
+            lv_textarea_set_text(context->caldavUrlInput, context->caldavDraftUrl.c_str());
+            y += ROW_STEP;
+            createDayLabel(context->calendarsPanel, "Username", WATCH_PAD, y + 8, LABEL_W, 0, smallFont, ink, 205);
+            context->caldavUserInput = createDayTextArea(context, context->calendarsPanel, inputX, y, inputW, ROW_H,
+                                                         true, parden ? "PARDEN username" : "CalDAV username", 100);
+            lv_textarea_set_text(context->caldavUserInput, context->caldavDraftUser.c_str());
+            y += ROW_STEP;
+            createDayLabel(context->calendarsPanel, "Password", WATCH_PAD, y + 8, LABEL_W, 0, smallFont, ink, 205);
+            context->caldavPasswordInput = createDayTextArea(context, context->calendarsPanel, inputX, y, inputW,
+                                                             ROW_H, true,
+                                                             parden ? "PARDEN password" : "Password or app password",
+                                                             128);
+            lv_textarea_set_password_mode(context->caldavPasswordInput, true);
+            lv_textarea_set_text(context->caldavPasswordInput, context->caldavDraftPassword.c_str());
+            y += ROW_STEP;
+            createDayLabel(context->calendarsPanel, "Calendars", WATCH_PAD, y + 8, LABEL_W, 0, smallFont, ink, 205);
+            context->caldavCalendarsInput = createDayTextArea(
+                context, context->calendarsPanel, inputX, y, inputW, ROW_H, true,
+                parden ? "ingest-and-info, journal" : "personal, work", 400);
+            lv_textarea_set_text(context->caldavCalendarsInput, context->caldavDraftCalendars.c_str());
+        }
+        lv_obj_update_layout(context->calendarsPanel);
+        return;
+    }
+
+    // Review / connect page. Inputs were captured when leaving page 1; the
+    // Connect callback consumes the saved drafts when no input widgets exist.
+    constexpr int ROW_H = 34;
+    int y = WATCH_PAD;
+    auto addReviewRow = [&](const char* labelText, const std::string& value) {
+        createDayLabel(context->calendarsPanel, labelText, WATCH_PAD, y + 3, 96, 0, smallFont, ink, 180);
+        const int valueX = WATCH_PAD + 100;
+        lv_obj_t* valueLabel = createDayLabel(context->calendarsPanel, value.c_str(), valueX, y + 3,
+                                              width - WATCH_PAD - valueX, 0, smallFont, ink, OPA_FULL);
+        lv_label_set_long_mode(valueLabel, LV_LABEL_LONG_MODE_DOTS);
+        y += ROW_H;
+    };
+    addReviewRow("Provider", ics ? "ICS subscription" : (parden ? "PARDEN" : "Custom CalDAV"));
+    addReviewRow(ics ? "ICS URL" : "Server URL",
+                 context->caldavDraftUrl.empty() ? "(not set)" : context->caldavDraftUrl);
+    if (!ics) {
+        addReviewRow("Username", context->caldavDraftUser.empty() ? "(not set)" : context->caldavDraftUser);
+        addReviewRow("Calendars", context->caldavDraftCalendars.empty() ? "(default)" : context->caldavDraftCalendars);
+    }
+
+    if (!context->caldavMessage.empty()) {
+        const bool busy = context->caldavBusy;
+        lv_obj_t* message = createDayLabel(context->calendarsPanel, context->caldavMessage.c_str(), WATCH_PAD, y + 2,
+                                           contentW, 56, smallFont, busy ? ink : swatchColor(5), 235);
+        lv_label_set_long_mode(message, LV_LABEL_LONG_MODE_WRAP);
+        y += 60;
+    } else {
+        y += 4;
+    }
+    const std::string actionText = context->caldavBusy ? (ics ? "Subscribing..." : "Connecting...")
+                                                       : (ics ? "Subscribe" : "Connect");
+    lv_obj_t* connect = watchButton(context->calendarsPanel, actionText.c_str(), WATCH_PAD, y, contentW, 44, primary,
+                                    inkOn(primary), defaultFont, onCaldavConnectClicked, context);
+    if (context->caldavBusy) lv_obj_add_state(connect, LV_STATE_DISABLED);
+    y += 50;
+    lv_obj_t* help = createDayLabel(
+        context->calendarsPanel,
+        ics ? "Read-only subscription. Recurring events import once at DTSTART for now."
+            : "Password stays in app settings, not planner.db. Recurring events import once at DTSTART for now.",
+        WATCH_PAD, y, contentW, 56, smallFont, ink, 155);
+    lv_label_set_long_mode(help, LV_LABEL_LONG_MODE_WRAP);
+    (void)height;
+    (void)defaultFont;
+    lv_obj_update_layout(context->calendarsPanel);
+}
+
+void buildWatchCalendarsPanel(RosePlannerContext* context, int width, int height) {
+    if (context->calendarsPanel == nullptr || context->rebuildingCalendars) return;
+    context->rebuildingCalendars = true;
+    releaseKeyboard();
+    context->caldavUrlInput = nullptr;
+    context->caldavUserInput = nullptr;
+    context->caldavPasswordInput = nullptr;
+    context->caldavCalendarsInput = nullptr;
+    context->calendarNameInput = nullptr;
+    lv_obj_clean(context->calendarsPanel);
+
+    if (context->caldavFormOpen) {
+        buildWatchAccountForm(context, width, height);
+    } else if (context->calendarEditOpen) {
+        buildWatchCalendarEditor(context, width, height);
+    } else {
+        buildWatchCalendarsList(context, width, height);
+    }
+    lv_obj_update_layout(context->calendarsPanel);
+    context->rebuildingCalendars = false;
+}
+
+void buildWatchOptionsPanel(RosePlannerContext* context, int width, int height) {
+    (void)height;
+    if (context->optionsPanel == nullptr || context->rebuildingOptions) return;
+    context->rebuildingOptions = true;
+    const int32_t optionsScrollY = lv_obj_get_scroll_y(context->optionsPanel);
+    releaseKeyboard();
+    lv_obj_clean(context->optionsPanel);
+
+    const lv_font_t* smallFont = lvgl_get_text_font(FONT_SIZE_SMALL);
+    const lv_font_t* defaultFont = lvgl_get_text_font(FONT_SIZE_DEFAULT);
+    const lv_font_t* iconFont = lvgl_get_shared_icon_default_font();
+    const int iconH = static_cast<int>(lvgl_get_shared_icon_default_font_height());
+    const lv_color_t ink = context->surfaces.ink;
+    const lv_color_t primary = context->surfaces.primary;
+    const int x = WATCH_PAD;
+    const int w = width - 2 * WATCH_PAD;
+    const int page = context->watchOptionsPage;
+
+    auto toggleButton = [&](lv_obj_t* parent, int bx, int by, int bw, int bh, bool on, lv_event_cb_t callback) {
+        lv_obj_t* button = watchButton(parent, on ? "On" : "Off", bx, by, bw, bh,
+                                       on ? primary : context->surfaces.nightCell, on ? inkOn(primary) : ink,
+                                       defaultFont, callback, context);
+        watchStyleChoice(button, on, context);
+        return button;
+    };
+
+    if (page == 0) {
+        int y = WATCH_PAD;
+        // Day/Night window: two one-hour steppers.
+        lv_obj_t* dayCard = watchCard(context->optionsPanel, x, y, w, 124, context);
+        auto addDayRow = [&](const char* labelText, int rowY, const std::string& value, lv_event_cb_t minusCb,
+                             lv_event_cb_t plusCb) {
+            createDayLabel(dayCard, labelText, 10, rowY + 6, 0, 0, defaultFont, ink, OPA_FULL);
+            constexpr int PLUS_W = 44;
+            constexpr int TIME_W = 70;
+            const int plusX = w - 10 - PLUS_W;
+            const int timeX = plusX - 6 - TIME_W;
+            const int minusX = timeX - 6 - PLUS_W;
+            watchButton(dayCard, "-", minusX, rowY, PLUS_W, 44, context->surfaces.nightCell, ink, defaultFont, minusCb,
+                        context);
+            lv_obj_t* valueLabel = createDayLabel(dayCard, value.c_str(), timeX, rowY + 6, TIME_W, 32, defaultFont, ink,
+                                                  OPA_FULL);
+            lv_obj_set_style_text_align(valueLabel, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+            watchButton(dayCard, "+", plusX, rowY, PLUS_W, 44, primary, inkOn(primary), defaultFont, plusCb, context);
+        };
+        addDayRow("Day starts", 12, formatClockBoundary(context->dayStartMinutes), onDayStartMinus, onDayStartPlus);
+        addDayRow("Day ends", 68, formatClockBoundary(context->dayEndMinutes), onDayEndMinus, onDayEndPlus);
+        y += 124 + 8;
+
+        // Default view.
+        lv_obj_t* viewCard = watchCard(context->optionsPanel, x, y, w, 96, context);
+        createDayLabel(viewCard, "Default view", 10, 4, 0, 0, defaultFont, ink, OPA_FULL);
+        const int viewBtnW = (w - 20 - 8) / 2;
+        const bool monthActive = !context->defaultWeekView;
+        lv_obj_t* monthButton = watchButton(viewCard, "Monthly", 10, 44, viewBtnW, 44,
+                                            monthActive ? primary : context->surfaces.nightCell,
+                                            monthActive ? inkOn(primary) : ink, defaultFont, onDefaultMonthClicked, context);
+        watchStyleChoice(monthButton, monthActive, context);
+        lv_obj_t* weekButton = watchButton(viewCard, "Weekly", 10 + viewBtnW + 8, 44, viewBtnW, 44,
+                                           context->defaultWeekView ? primary : context->surfaces.nightCell,
+                                           context->defaultWeekView ? inkOn(primary) : ink, defaultFont,
+                                           onDefaultWeekClicked, context);
+        watchStyleChoice(weekButton, context->defaultWeekView, context);
+        y += 96 + 8;
+
+        // Banded columns.
+        lv_obj_t* bandedCard = watchCard(context->optionsPanel, x, y, w, 92, context);
+        createDayLabel(bandedCard, "Banded columns", 10, 4, w - 110, 30, defaultFont, ink, OPA_FULL);
+        lv_obj_t* bandedDesc = createDayLabel(bandedCard, "Alternate board columns", 10, 38, w - 110, 28, smallFont, ink,
+                                              155);
+        lv_label_set_long_mode(bandedDesc, LV_LABEL_LONG_MODE_DOTS);
+        toggleButton(bandedCard, w - 10 - 84, 40, 84, 44, context->bandedColumns, onBandedColumnsClicked);
+        y += 92 + 8;
+
+        // Week view title.
+        lv_obj_t* weekTitleCard = watchCard(context->optionsPanel, x, y, w, 92, context);
+        createDayLabel(weekTitleCard, "Week view title", 10, 4, w - 110, 30, defaultFont, ink, OPA_FULL);
+        lv_obj_t* weekDesc = createDayLabel(weekTitleCard, "Week number + short month", 10, 38, w - 110, 28, smallFont,
+                                            ink, 155);
+        lv_label_set_long_mode(weekDesc, LV_LABEL_LONG_MODE_DOTS);
+        toggleButton(weekTitleCard, w - 10 - 84, 40, 84, 44, context->weekNumberTitle, onWeekNumberTitleClicked);
+    } else if (page == 1) {
+        int y = WATCH_PAD;
+        lv_obj_t* dailyCard = watchCard(context->optionsPanel, x, y, w, 210, context);
+        lv_obj_t* title = createDayLabel(dailyCard, "Daily summary", 10, 4, w - 110, 30, defaultFont, ink, OPA_FULL);
+        lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
+        toggleButton(dailyCard, w - 10 - 84, 2, 84, 44, context->dailySummaryEnabled, onDailySummaryToggleClicked);
+
+        // Notify at: [-] 08:00 [+].
+        createDayLabel(dailyCard, "Notify at", 10, 58, 0, 0, defaultFont, ink, OPA_FULL);
+        constexpr int PLUS_W = 44;
+        constexpr int TIME_W = 70;
+        const int plusX = w - 10 - PLUS_W;
+        const int timeX = plusX - 6 - TIME_W;
+        const int minusX = timeX - 6 - PLUS_W;
+        watchButton(dailyCard, "-", minusX, 52, PLUS_W, 44, context->surfaces.nightCell, ink, defaultFont,
+                    onDailySummaryMinus, context);
+        lv_obj_t* timeLabel = createDayLabel(dailyCard, formatClockBoundary(context->dailySummaryMinutes).c_str(), timeX,
+                                             58, TIME_W, 32, defaultFont, ink, OPA_FULL);
+        lv_obj_set_style_text_align(timeLabel, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+        watchButton(dailyCard, "+", plusX, 52, PLUS_W, 44, primary, inkOn(primary), defaultFont, onDailySummaryPlus,
+                    context);
+
+        // Counts: Pending, Events, Due.
+        const int chipW = (w - 20 - 2 * 4) / 3;
+        static constexpr const char* CHIP_NAMES[3] = {"Pending", "Events", "Due"};
+        const bool chipActive[3] = {context->dailySummaryPending, context->dailySummaryEvents, context->dailySummaryDue};
+        lv_event_cb_t chipCallbacks[3] = {onDailySummaryPendingClicked, onDailySummaryEventsClicked,
+                                          onDailySummaryDueClicked};
+        for (int index = 0; index < 3; ++index) {
+            lv_obj_t* chip = watchButton(dailyCard, CHIP_NAMES[index], 10 + index * (chipW + 4), 104, chipW, 44,
+                                         chipActive[index] ? primary : context->surfaces.nightCell,
+                                         chipActive[index] ? inkOn(primary) : ink, smallFont, chipCallbacks[index],
+                                         context);
+            watchStyleChoice(chip, chipActive[index], context);
+        }
+
+        createDayLabel(dailyCard, "Vibration", 10, 162, 0, 0, smallFont, ink, OPA_FULL);
+        constexpr int VIB_W = 104;
+        if (context->vibrationAvailable) {
+            toggleButton(dailyCard, w - 10 - VIB_W, 156, VIB_W, 44, context->notifyVibrate, onNotifyVibrateClicked);
+        } else {
+            lv_obj_t* unavailable = watchButton(dailyCard, "Unavailable", w - 10 - VIB_W, 156, VIB_W, 44,
+                                                context->surfaces.nightCell, ink, smallFont, onNotifyVibrateClicked,
+                                                context);
+            lv_obj_add_state(unavailable, LV_STATE_DISABLED);
+            lv_obj_set_style_opa(unavailable, 130, LV_PART_MAIN);
+        }
+        y += 210 + 8;
+        lv_obj_t* hint = createDayLabel(context->optionsPanel,
+                                        "Daily summary and reminders arrive as Tactility notifications.", x, y, w, 56,
+                                        smallFont, ink, 150);
+        lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
+        (void)y;
+    } else {
+        int y = WATCH_PAD;
+        lv_obj_t* manage = watchCard(context->optionsPanel, x, y, w, 64, context);
+        lv_obj_set_clickable(manage, true);
+        lv_obj_add_event_cb(manage, onCalendarsViewClicked, LV_EVENT_CLICKED, context);
+        createDayLabel(manage, LVGL_ICON_SHARED_CALENDAR_MONTH, 10, (64 - iconH) / 2, 0, 0, iconFont, ink, OPA_FULL);
+        createDayLabel(manage, "Manage calendars", 52, 16, w - 130, 32, defaultFont, ink, OPA_FULL);
+        const std::string calCount = std::to_string(context->data.calendars.size());
+        lv_obj_t* countLabel = createDayLabel(manage, calCount.c_str(), w - 66, 16, 42, 32, defaultFont, ink, 185);
+        lv_obj_set_style_text_align(countLabel, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
+        createDayLabel(manage, LVGL_ICON_SHARED_KEYBOARD_ARROW_RIGHT, w - 34, (64 - iconH) / 2, 0, 0, iconFont, ink, 190);
+        y += 64 + 8;
+
+        lv_obj_t* defaultCard = watchCard(context->optionsPanel, x, y, w, 124, context);
+        createDayLabel(defaultCard, "Default calendar", 10, 4, w - 20, 30, defaultFont, ink, OPA_FULL);
+        lv_obj_t* desc = createDayLabel(defaultCard, "Used for quick add and new items", 10, 36, w - 20, 28, smallFont,
+                                        ink, 155);
+        lv_label_set_long_mode(desc, LV_LABEL_LONG_MODE_DOTS);
+        constexpr int ARROW = 44;
+        const int nextX = w - 10 - ARROW;
+        const int labelX = 10 + ARROW + 6;
+        const int labelW = nextX - 6 - labelX;
+        watchButton(defaultCard, LVGL_ICON_SHARED_KEYBOARD_ARROW_LEFT, 10, 72, ARROW, 44,
+                    context->surfaces.nightCell, ink, iconFont, onDefaultCalendarPrevClicked, context);
+        const PlannerCalendar* defaultCal = findCalendar(context->data, targetCalendarForNewItems(context));
+        const std::string defaultCalName = defaultCal != nullptr ? defaultCal->name : "Personal";
+        lv_obj_t* calName = createDayLabel(defaultCard, defaultCalName.c_str(), labelX, 80, labelW, 30, smallFont, ink,
+                                           OPA_FULL);
+        lv_label_set_long_mode(calName, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_style_text_align(calName, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+        watchButton(defaultCard, LVGL_ICON_SHARED_KEYBOARD_ARROW_RIGHT, nextX, 72, ARROW, 44, primary, inkOn(primary),
+                    iconFont, onDefaultCalendarNextClicked, context);
+    }
+
+    lv_obj_update_layout(context->optionsPanel);
+    if (optionsScrollY > 0) {
+        const int32_t maxScroll = lv_obj_get_scroll_bottom(context->optionsPanel);
+        lv_obj_scroll_to_y(context->optionsPanel, std::min<int32_t>(optionsScrollY, std::max<int32_t>(0, maxScroll)),
+                           LV_ANIM_OFF);
+    }
+    context->rebuildingOptions = false;
+}
+
+std::string watchDayTitle(const PlannerDate& date) {
+    static constexpr const char* SHORT_MONTHS[] = {
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    };
+    const int month = std::max(1, std::min(12, date.month));
+    char text[32] {};
+    snprintf(text, sizeof(text), "%s %d %s", weekdayShortName(weekdayMondayFirst(date)), date.day,
+             SHORT_MONTHS[month - 1]);
+    return text;
+}
+
+void refreshWatchAll(RosePlannerContext* context) {
+    if (context == nullptr || context->watchToolbar == nullptr) return;
+    if (context->refreshing) return;
+    clampWatchPages(context);
+
+    std::string title;
+    switch (context->view) {
+        case PlannerView::Week:
+            title = context->weekNumberTitle ? weekTitleNumbered(context->selected) : weekTitle(context->selected);
+            break;
+        case PlannerView::Day:
+            title = context->dayEdit.active
+                ? (context->dayEdit.isNew ? "New item" : "Edit item") : watchDayTitle(context->selected);
+            break;
+        case PlannerView::Calendars:
+            if (context->caldavFormOpen) title = "Add account";
+            else if (context->calendarEditOpen) title = "Edit calendar";
+            else title = "Calendars";
+            break;
+        case PlannerView::Options: title = "Options"; break;
+        case PlannerView::Month: title = monthTitle(context->shownYear, context->shownMonth); break;
+    }
+    if (context->watchTitleLabel != nullptr) lv_label_set_text(context->watchTitleLabel, title.c_str());
+
+    const bool boardView = context->view == PlannerView::Month || context->view == PlannerView::Week;
+    if (context->watchNavButton != nullptr) {
+        lv_obj_t* navLabel = lv_obj_get_child(context->watchNavButton, 0);
+        if (navLabel != nullptr) {
+            lv_label_set_text(navLabel, boardView ? LVGL_ICON_SHARED_CLOSE : LVGL_ICON_SHARED_KEYBOARD_ARROW_LEFT);
+        }
+    }
+    if (context->watchQuickAddButton != nullptr) {
+        lv_obj_set_hidden(context->watchQuickAddButton, !boardView);
+    }
+
+    const bool dayVisible = context->view == PlannerView::Day;
+    const bool calendarsVisible = context->view == PlannerView::Calendars;
+    const bool optionsVisible = context->view == PlannerView::Options;
+    const bool pagerVisible = !dayVisible && !(calendarsVisible && context->calendarEditOpen);
+    if (context->board != nullptr) lv_obj_set_hidden(context->board, boardView ? false : true);
+    if (context->dayPanel != nullptr) lv_obj_set_hidden(context->dayPanel, !dayVisible);
+    if (context->calendarsPanel != nullptr) lv_obj_set_hidden(context->calendarsPanel, !calendarsVisible);
+    if (context->optionsPanel != nullptr) lv_obj_set_hidden(context->optionsPanel, !optionsVisible);
+    if (context->watchPagerBar != nullptr) lv_obj_set_hidden(context->watchPagerBar, !pagerVisible);
+
+    // Give every content panel an explicit height derived from the app slot.
+    // With flex-grow alone LVGL derives the basis from the children, so swapping
+    // an empty Agenda page for a taller editor could resize dayPanel, fire
+    // LV_EVENT_SIZE_CHANGED, and rebuild the editor forever. The watch layout
+    // is a simple stack: toolbar + content + optional pager bar.
+    const lv_obj_t* root = lv_obj_get_parent(context->watchToolbar);
+    const int rootHeight = root != nullptr ? lv_obj_get_height(root) : 0;
+    const int contentHeight = std::max(40, rootHeight - WATCH_BAR_H - (pagerVisible ? WATCH_BAR_H : 0));
+    lv_obj_t* watchPanels[4] = {context->board, context->dayPanel, context->calendarsPanel, context->optionsPanel};
+    for (lv_obj_t* panel : watchPanels) {
+        if (panel == nullptr) continue;
+        lv_obj_set_flex_grow(panel, 0);
+        lv_obj_set_height(panel, contentHeight);
+    }
+
+    context->refreshing = true;
+    lv_obj_update_layout(root);
+    if (dayVisible) {
+        refreshDayPanel(context);
+    } else if (calendarsVisible) {
+        refreshCalendarsPanel(context);
+    } else if (optionsVisible) {
+        refreshOptionsPanel(context);
+    } else {
+        populateBoard(context);
+    }
+    if (pagerVisible) buildWatchPagerBar(context);
+    context->refreshing = false;
 }
 
 } // namespace
@@ -3648,25 +5839,41 @@ void rosePlannerCreateWidgets(lv_obj_t* parent, void* userData) {
     context->view = context->defaultWeekView ? PlannerView::Week : PlannerView::Month;
     context->returnView = context->view;
 
+    lv_obj_update_layout(parent);
+    lv_obj_get_coords(parent, &context->watchArea);
+    const int32_t parentWidth = lv_obj_get_width(parent);
+    const int32_t parentHeight = lv_obj_get_height(parent);
+    context->watchMode = parentWidth > 0 && parentHeight > 0 && (parentWidth < 600 || parentHeight < 600);
+
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_all(parent, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_gap(parent, 0, LV_PART_MAIN);
     lv_obj_set_style_border_width(parent, 0, LV_PART_MAIN);
     lv_obj_set_scrollable(parent, false);
+    if (context->watchMode) {
+        // The rounded display needs about 14 px of side clearance inside the
+        // 410 px app slot; the system bars already cover the top/bottom arcs.
+        lv_obj_set_style_pad_left(parent, 14, LV_PART_MAIN);
+        lv_obj_set_style_pad_right(parent, 14, LV_PART_MAIN);
+    }
 
     context->surfaces = makePlannerSurfaces(parent);
 
-    context->toolbar = window_manager_toolbar_create(parent, context->appInstanceId, "RosePlanner");
-    lv_obj_set_width(context->toolbar, LV_PCT(100));
-    context->quickAddButton = addToolbarAction(context->toolbar, LVGL_ICON_SHARED_ADD, onQuickAddShortcut, context);
-    addToolbarAction(context->toolbar, LVGL_ICON_SHARED_CIRCLE, onToday, context);
-    addToolbarAction(context->toolbar, LVGL_ICON_SHARED_KEYBOARD_ARROW_LEFT, onPrevious, context);
-    addToolbarAction(context->toolbar, LVGL_ICON_SHARED_KEYBOARD_ARROW_RIGHT, onNext, context);
-    context->menuButton = addToolbarAction(context->toolbar, LVGL_ICON_SHARED_MORE_VERT, onOpenViewMenu, context);
-    lv_obj_set_style_radius(context->toolbar, 0, LV_PART_MAIN);
-    for (uint32_t index = 0; index < lv_obj_get_child_count(context->toolbar); ++index) {
-        lv_obj_t* child = lv_obj_get_child(context->toolbar, static_cast<int32_t>(index));
-        lv_obj_set_style_radius(child, 0, LV_PART_MAIN);
+    if (context->watchMode) {
+        buildWatchToolbar(context, parent, static_cast<int>(parentWidth) - 28);
+    } else {
+        context->toolbar = window_manager_toolbar_create(parent, context->appInstanceId, "RosePlanner");
+        lv_obj_set_width(context->toolbar, LV_PCT(100));
+        context->quickAddButton = addToolbarAction(context->toolbar, LVGL_ICON_SHARED_ADD, onQuickAddShortcut, context);
+        addToolbarAction(context->toolbar, LVGL_ICON_SHARED_CIRCLE, onToday, context);
+        addToolbarAction(context->toolbar, LVGL_ICON_SHARED_KEYBOARD_ARROW_LEFT, onPrevious, context);
+        addToolbarAction(context->toolbar, LVGL_ICON_SHARED_KEYBOARD_ARROW_RIGHT, onNext, context);
+        context->menuButton = addToolbarAction(context->toolbar, LVGL_ICON_SHARED_MORE_VERT, onOpenViewMenu, context);
+        lv_obj_set_style_radius(context->toolbar, 0, LV_PART_MAIN);
+        for (uint32_t index = 0; index < lv_obj_get_child_count(context->toolbar); ++index) {
+            lv_obj_t* child = lv_obj_get_child(context->toolbar, static_cast<int32_t>(index));
+            lv_obj_set_style_radius(child, 0, LV_PART_MAIN);
+        }
     }
     system_bars_set_main_action(LVGL_ICON_SHARED_REFRESH, onSyncMainAction, context);
 
@@ -3720,6 +5927,13 @@ void rosePlannerCreateWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_add_event_cb(context->optionsPanel, onOptionsPanelSizeChanged, LV_EVENT_SIZE_CHANGED, context);
     lv_obj_set_hidden(context->optionsPanel, true);
 
+    if (context->watchMode) {
+        context->watchPagerBar = createDayBox(parent, 0, 0, 10, WATCH_BAR_H);
+        lv_obj_set_size(context->watchPagerBar, LV_PCT(100), WATCH_BAR_H);
+        lv_obj_set_flex_grow(context->watchPagerBar, 0);
+        lv_obj_set_hidden(context->watchPagerBar, true);
+    }
+
     lv_obj_update_layout(parent);
     refreshAll(context);
 
@@ -3735,11 +5949,13 @@ void rosePlannerDestroyWidgets(void* userData) {
     if (context == nullptr) return;
 
     closeQuickAddDialog(context);
+    closeSyncDialog(context);
     releaseKeyboard();
     closeViewMenu(context);
     system_bars_set_main_action(nullptr, nullptr, nullptr);
     pendingCalendarsRefresh = nullptr;
     pendingOptionsRefresh = nullptr;
+    pendingWatchDayRefresh = nullptr;
     if (context->minuteTimer != nullptr) {
         lv_timer_delete(context->minuteTimer);
         context->minuteTimer = nullptr;
@@ -3749,6 +5965,14 @@ void rosePlannerDestroyWidgets(void* userData) {
     context->toolbarShowsBack = false;
     context->quickAddButton = nullptr;
     context->menuButton = nullptr;
+    context->watchToolbar = nullptr;
+    context->watchTitleButton = nullptr;
+    context->watchTitleLabel = nullptr;
+    context->watchNavButton = nullptr;
+    context->watchQuickAddButton = nullptr;
+    context->watchMenuButton = nullptr;
+    context->watchPagerBar = nullptr;
+    context->watchMode = false;
     context->quickAddScrim = nullptr;
     context->quickAddDialogInput = nullptr;
     context->board = nullptr;

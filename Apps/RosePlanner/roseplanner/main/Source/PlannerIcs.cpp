@@ -354,6 +354,22 @@ std::string plannerIcsUidFromHref(const std::string& href) {
     return name;
 }
 
+bool normalizeIcsSubscriptionUrl(const std::string& input, std::string& out) {
+    std::string url = trim(input);
+    const std::string lowerUrl = [&]() {
+        std::string copy = url;
+        for (char& c : copy) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return copy;
+    }();
+    if (lowerUrl.rfind("webcal://", 0) == 0) {
+        url = "https://" + url.substr(9);
+    }
+    if (url.rfind("https://", 0) != 0 || url.size() <= 8) return false;
+    if (url.find_first_of(" \t\r\n") != std::string::npos) return false;
+    out = url;
+    return true;
+}
+
 bool decodePlannerIcs(const std::string& ics, const std::string& etag, const std::string& fallbackUid,
                       uint8_t fallbackColor, PlannerRemoteItem& out, bool* recurring) {
     const std::vector<std::string> lines = unfold(ics);
@@ -603,4 +619,96 @@ std::string encodePlannerIcs(const PlannerDatedItem& entry, uint32_t now) {
     out += component;
     out += "\r\nEND:VCALENDAR\r\n";
     return out;
+}
+
+bool decodePlannerIcsFeed(const std::string& ics, const std::string& fallbackUidPrefix, uint8_t fallbackColor,
+                          std::vector<PlannerRemoteItem>& out, int* recurringCount, std::string* calendarName) {
+    out.clear();
+    if (recurringCount != nullptr) *recurringCount = 0;
+    if (calendarName != nullptr) calendarName->clear();
+
+    std::string text = ics;
+    if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
+        static_cast<unsigned char>(text[1]) == 0xBB && static_cast<unsigned char>(text[2]) == 0xBF) {
+        text.erase(0, 3);
+    }
+    const std::vector<std::string> lines = unfold(text);
+
+    bool sawCalendar = false;
+    bool collecting = false;
+    std::vector<std::string> stack;
+    std::string block;
+    std::string feedName;
+
+    for (const std::string& line : lines) {
+        std::string upper = line;
+        for (char& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        const bool isBegin = upper.rfind("BEGIN:", 0) == 0;
+        const bool isEnd = upper.rfind("END:", 0) == 0;
+        if (!collecting) {
+            if (isBegin) {
+                const std::string name = upper.substr(6);
+                if (stack.empty()) {
+                    if (name == "VCALENDAR") {
+                        stack.push_back(name);
+                        sawCalendar = true;
+                    }
+                } else if (stack.size() == 1 && stack.back() == "VCALENDAR") {
+                    if (name == "VEVENT" || name == "VTODO" || name == "VJOURNAL") {
+                        collecting = true;
+                        block = line + "\r\n";
+                        stack.push_back(name);
+                    } else {
+                        stack.push_back(name);
+                    }
+                } else {
+                    stack.push_back(name);
+                }
+            } else if (isEnd) {
+                const std::string name = upper.substr(4);
+                if (!stack.empty() && stack.back() == name) stack.pop_back();
+            } else if (stack.size() == 1 && stack.back() == "VCALENDAR" && calendarName != nullptr) {
+                ContentLine content;
+                if (parseContentLine(line, content) && content.name == "X-WR-CALNAME") {
+                    feedName = unescapeText(content.value);
+                }
+            }
+            continue;
+        }
+
+        block += line;
+        block += "\r\n";
+        if (isBegin) {
+            stack.push_back(upper.substr(6));
+            continue;
+        }
+        if (isEnd) {
+            const std::string name = upper.substr(4);
+            if (!stack.empty() && stack.back() == name) stack.pop_back();
+            if (stack.size() == 1 && stack.back() == "VCALENDAR") {
+                // FNV-1a hash of the component text: stable synthetic ETag/UID.
+                uint64_t hash = 1469598103934665603ull;
+                for (unsigned char c : block) {
+                    hash ^= c;
+                    hash *= 1099511628211ull;
+                }
+                char hashText[24] {};
+                snprintf(hashText, sizeof(hashText), "%016llx", static_cast<unsigned long long>(hash));
+                const std::string syntheticId = std::string("ics-") + hashText;
+                const std::string wrapped = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n" + block + "END:VCALENDAR\r\n";
+                PlannerRemoteItem remote;
+                bool recurring = false;
+                const std::string fallbackUid = fallbackUidPrefix + hashText;
+                if (decodePlannerIcs(wrapped, syntheticId, fallbackUid, fallbackColor, remote, &recurring)) {
+                    out.push_back(std::move(remote));
+                    if (recurring && recurringCount != nullptr) (*recurringCount)++;
+                }
+                collecting = false;
+                block.clear();
+            }
+        }
+    }
+
+    if (calendarName != nullptr) *calendarName = feedName;
+    return sawCalendar;
 }

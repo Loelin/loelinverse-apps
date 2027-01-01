@@ -74,6 +74,11 @@ const char* weekSlotLabel(int slot) {
     return LABELS[slot];
 }
 
+int weekHourForMinutes(int minutes) {
+    if (minutes < 0) return 0;
+    return std::max(0, std::min(23, minutes / 60));
+}
+
 int dayPanelForMinutes(int startMinutes) {
     if (startMinutes < 0) return -1;
     return std::max(0, std::min(DAY_PANEL_COUNT - 1, startMinutes / DAY_PANEL_MINUTES));

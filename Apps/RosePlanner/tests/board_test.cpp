@@ -208,6 +208,13 @@ void testBoardMath() {
     CHECK(board::weekSlotForMinutes(1200) == 5);
     CHECK(board::weekSlotForMinutes(1439) == 5);
     CHECK(board::weekSlotForMinutes(5000) == 5);
+    CHECK(board::weekHourForMinutes(-1) == 0);
+    CHECK(board::weekHourForMinutes(0) == 0);
+    CHECK(board::weekHourForMinutes(59) == 0);
+    CHECK(board::weekHourForMinutes(60) == 1);
+    CHECK(board::weekHourForMinutes(14 * 60 + 59) == 14);
+    CHECK(board::weekHourForMinutes(23 * 60 + 59) == 23);
+    CHECK(board::weekHourForMinutes(5000) == 23);
     CHECK_STR(board::weekSlotLabel(0), "00-04");
     CHECK_STR(board::weekSlotLabel(2), "08-12");
     CHECK_STR(board::weekSlotLabel(5), "20-24");
@@ -2080,6 +2087,82 @@ void testIcsAndCaldav() {
     CHECK_STR(report[0].href, "/alice/cal/a.ics");
     CHECK_STR(report[0].etag, "\"e-a\"");
     CHECK(report[0].calendarData.find("BEGIN:VCALENDAR") != std::string::npos);
+
+    // HTTPS .ics subscription feed: multiple VEVENT/VTODO components, folded
+    // properties, X-WR-CALNAME, VALARM, cancelled components skipped, stable
+    // synthetic ETags/UIDs, and content-hash change detection.
+    {
+        const std::string feed =
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\n"
+            "X-WR-CALNAME:Festival\r\n"
+            "BEGIN:VTIMEZONE\r\nTZID:UTC\r\nEND:VTIMEZONE\r\n"
+            "BEGIN:VEVENT\r\nUID:feed-1\r\nSUMMARY:Opening\r\n"
+            "DTSTART:20261226T090000\r\nDTEND:20261226T100000\r\n"
+            "BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\n"
+            "END:VEVENT\r\n"
+            "BEGIN:VEVENT\r\nSUMMARY:All day closing\r\n"
+            "DTSTART;VALUE=DATE:20261227\r\nRRULE:FREQ=YEARLY\r\n"
+            "END:VEVENT\r\n"
+            "BEGIN:VTODO\r\nUID:feed-task\r\nSUMMARY:Buy tickets\r\n"
+            "DUE:20261225T120000\r\nSTATUS:NEEDS-ACTION\r\nEND:VTODO\r\n"
+            "BEGIN:VEVENT\r\nUID:feed-cancelled\r\nSUMMARY:Cancelled\r\n"
+            "DTSTART:20261228T090000\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\n"
+            "END:VCALENDAR\r\n";
+        std::vector<PlannerRemoteItem> items;
+        int recurring = 0;
+        std::string feedName;
+        CHECK(decodePlannerIcsFeed(feed, "feed-9-", 4, items, &recurring, &feedName));
+        CHECK_EQ(items.size(), 3u);
+        CHECK_STR(feedName, "Festival");
+        CHECK_EQ(recurring, 1);
+        CHECK_STR(items[0].uid, "feed-1");
+        CHECK_STR(items[0].item.title, "Opening");
+        CHECK_EQ(items[0].dateKey, 20261226);
+        CHECK_EQ(items[0].item.startMinutes, 9 * 60);
+        CHECK_EQ(items[0].item.reminderMinutes, 15);
+        CHECK(items[0].etag.rfind("ics-", 0) == 0);
+        CHECK_STR(items[0].etag, items[0].item.etag);
+        CHECK(items[1].uid.rfind("feed-9-", 0) == 0);
+        CHECK_EQ(items[1].dateKey, 20261227);
+        CHECK_EQ(items[1].item.startMinutes, -1);
+        CHECK(items[2].item.kind == PlannerItemKind::Task);
+        CHECK_STR(items[2].item.title, "Buy tickets");
+        CHECK_EQ(items[2].dateKey, 20261225);
+
+        // Editing a feed item changes its synthetic ETag even without timestamps.
+        std::string edited = feed;
+        const size_t pos = edited.find("SUMMARY:Opening");
+        CHECK(pos != std::string::npos);
+        edited.replace(pos, 15, "SUMMARY:Opened!");
+        std::vector<PlannerRemoteItem> editedItems;
+        CHECK(decodePlannerIcsFeed(edited, "feed-9-", 4, editedItems));
+        CHECK_EQ(editedItems.size(), 3u);
+        CHECK(editedItems[0].etag != items[0].etag);
+        CHECK_STR(editedItems[1].etag, items[1].etag);
+        CHECK_STR(editedItems[1].uid, items[1].uid);
+
+        // UTF-8 BOM, empty valid calendars and non-iCalendar text.
+        std::vector<PlannerRemoteItem> bomItems;
+        CHECK(decodePlannerIcsFeed("\xEF\xBB\xBF" + feed, "feed-", 0, bomItems));
+        CHECK_EQ(bomItems.size(), 3u);
+        std::vector<PlannerRemoteItem> emptyItems;
+        CHECK(decodePlannerIcsFeed("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n", "feed-", 0,
+                                   emptyItems));
+        CHECK(emptyItems.empty());
+        CHECK(!decodePlannerIcsFeed("<html>not a calendar</html>", "feed-", 0, emptyItems));
+        CHECK(emptyItems.empty());
+    }
+    {
+        std::string icsUrl;
+        CHECK(normalizeIcsSubscriptionUrl("  https://example.com/team.ics  ", icsUrl));
+        CHECK_STR(icsUrl, "https://example.com/team.ics");
+        CHECK(normalizeIcsSubscriptionUrl("webcal://example.com/team.ics?token=abc", icsUrl));
+        CHECK_STR(icsUrl, "https://example.com/team.ics?token=abc");
+        CHECK(!normalizeIcsSubscriptionUrl("http://example.com/team.ics", icsUrl));
+        CHECK(!normalizeIcsSubscriptionUrl("https://", icsUrl));
+        CHECK(!normalizeIcsSubscriptionUrl("https://example.com/a b.ics", icsUrl));
+        CHECK(!normalizeIcsSubscriptionUrl("", icsUrl));
+    }
 
     // PROPFIND discovery: principal, home set, calendar collection with colour
     // and read-only privileges, and non-calendar collections ignored.

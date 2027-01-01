@@ -100,6 +100,9 @@ geometry and cell size as month view, so the board never changes shape:
   now.
 - Today's column header is filled with the primary colour; the selected day's
   column is outlined. Weekend columns keep their tonal treatment.
+- Today's current four-hour block is outlined in the primary colour and carries
+  a primary `HH:00` badge in its top-right corner showing the current hour; it
+  updates when the hour changes (even while the app stays open).
 - Tapping a cell selects that day and opens it straight in Day view.
 - Previous/next move one week at a time; Today returns to the current week.
   Swiping left or right on the Week board moves to the next or previous week.
@@ -409,27 +412,53 @@ Open **Options → Calendars** to manage the collections items belong to:
   swatches, with a check glyph to save and a close glyph to cancel. This works
   for local and remote calendars; names and colours are saved in `planner.db`
   and survive restarts and sync.
+- **ICS subscription.** The CalDAV account form has an **ICS** provider for
+  subscribing to a calendar through HTTPS. Enter the `.ics` feed URL (a
+  `webcal://` link is converted to `https://`) and press **Subscribe**. RosePlanner
+  fetches the feed, reads its `X-WR-CALNAME` when present and creates a
+  read-only `ICS subscription` calendar. Each sync downloads the feed with HTTP
+  GET and parses every `VEVENT`, `VTODO` and `VJOURNAL` component, including
+  folded lines, `VALARM` reminders, all-day items and components without a UID
+  (which get a stable content-hash UID). Comments and cancelled events are
+  skipped; recurring components import once at `DTSTART`, like CalDAV. Feed
+  items carry a synthetic content-hash ETag so edits to a subscribed calendar
+  are picked up even when the feed has no timestamps.
 - New items from the editor or quick add go to the **first visible calendar**.
   Each stored item therefore has a `calendarId`; existing items keep theirs.
-- The cloud glyph opens CalDAV setup with **Server URL**, **Username**,
-  **Password** and **Calendars**. The URL field starts empty on every install
-  (no server host or credentials are baked in); enter e.g.
-  `https://your-radicale-host`, then the collection names or paths,
+- The cloud glyph opens CalDAV setup with a **Provider** choice (`Custom` or
+  `PARDEN`), **Server URL**, **Username**, **Password** and **Calendars**. The
+  URL field starts empty on every install (no credentials are baked in); enter
+  e.g. `https://your-radicale-host`, then the collection names or paths,
   comma-separated (`personal, work` resolves to
   `<server>/<username>/personal/`, or enter paths like `/alice/work/` or full
   URLs). **Connect** checks each collection with a CalDAV REPORT before saving
   the account and creating its remote calendars. Re-opening the account form
-  with the same server and username updates the password and calendar URLs.
+  with the same server and username updates the password and calendar URLs. The
+  provider is stored per account in `settings.properties`.
+- **PARDEN preset (SSOT).** Choosing **PARDEN** fills the cloudflared PARDEN
+  endpoint `https://sync.loelinverse.com/loelin` (the single source of truth),
+  with placeholder username `PARDEN username`, placeholder password `PARDEN
+  password`, and placeholder calendars `ingest-and-info, journal (paths,
+  comma-separated)`. Enter the PARDEN username and password, plus the path for
+  each PARDEN calendar (`journal`, `ingest-and-info`,
+  `245514f0-0c15-8df9-7335-f58259d7a3ee`, `public-actions-and-adornments`) or
+  full CalDAV URLs, comma-separated. Each field stays editable for other
+  CalDAV servers. Use PARDEN as the remote server for calendars and items: it
+  is the single source of truth for them.
 - Remote calendars show the server host and `CalDAV` (or `read-only CalDAV`)
   and participate in hide/show filtering, rename/colour editing and new-item
-  targeting like local calendars. The refresh glyph runs a sync pass
-  immediately; configured accounts also sync once when the app launches. The
-  status line under the header reports `Syncing…`, download/upload counts, or
-  the first error.
+  targeting like local calendars. The refresh glyph opens a modal **Sync
+  status** dialog and runs a sync pass immediately if one is not already
+  running; configured accounts also sync once when the app launches. The
+  dialog (also available on the T-Watch Ultra) shows the live status in a
+  scrollable text area, with **Sync now** (shows **Syncing...** while busy)
+  and **Close**; tapping the scrim closes it. The status line under the
+  Calendars header keeps reporting `Syncing…`, download/upload counts, or the
+  first error.
 - Like the Calendar app, RosePlanner also puts a refresh-glyph **sync main
-  action** in the system page bar. It is available from every view and runs
-  the same CalDAV sync pass; when there are no remote calendars it opens the
-  Calendars panel with `No CalDAV calendars to sync`.
+  action** in the system page bar. It is available from every view and opens
+  the same **Sync status** dialog, starting a sync pass when idle; with no
+  remote calendars the dialog reports `No CalDAV calendars to sync`.
 - Passwords are stored only in `settings.properties` in the app's user data
   directory, keyed per account; `planner.db` keeps only the account name, URL
   and username.
@@ -478,6 +507,54 @@ rather than expanded, event durations/end times are not modelled (a timed
 event is uploaded with a one-hour DTEND), and CardDAV
 contacts remain a separate future service.
 
+## T-Watch Ultra
+
+The same package targets the M5Stack Tab5 (`esp32p4`) and the LilyGO T-Watch
+Ultra (`esp32s3`). The app keeps one shared database, sync and reminder stack;
+only the UI switches to a compact layout when the available window is smaller
+than 600 px.
+
+- **App slot and safe margins.** The watch's 410 × 502 rounded AMOLED leaves a
+  410 × 398–410 app slot between the system bars. Watch mode adds 14 px side
+  clearance, keeps square corners and uses a 44 px custom toolbar.
+- **Toolbar and view menu.** Back/close, a tappable title, quick add on board
+  views and the overflow button fit the watch width. Tapping the title opens a
+  centred sheet with Month, Week, Day, Calendars and Options.
+- **Month and Week boards.** The fixed 7 × 6 grid stays: day numbers and up to
+  four 7 px item squares per cell instead of text bars. Week cells show the
+  two-digit start hour of each four-hour block; today's current block uses the
+  primary outline and a primary-filled slot label instead of the wide `HH:00`
+  badge. A bottom bar provides previous/Today/next for both boards.
+- **Day.** A top row contains previous day, **Agenda** / **Hours** tabs and next
+  day. Agenda has the same quick-add field, item list and `+ Add` action as the
+  regular Day view. Hours arranges the twelve two-hour Day/Night panels in two
+  columns.
+- **Paged editor.** Event items have **Details / Options / Notes** pages; todos
+  and notes have two pages. Details holds the title, type, calendar and time;
+  Options holds reminder presets, colour, completion and details. Save and
+  Cancel stay pinned above the pages. Text fields sit on fixed pages rather
+  than inside a scrollable form.
+- **Paged management.** Calendars shows two calendar cards per page with
+  previous/next paging, and its account wizard is split into **Provider /
+  Connection / Connect** pages. Options is split into **Display / Alerts /
+  Calendars**. Every pager has explicit 44 px arrow buttons so no page depends
+  on a gesture.
+- **App-slot sizing.** Watch content panels are given an explicit height from
+  the app slot instead of relying on flex-grow basis; rebuilding a taller page
+  cannot resize the panel and trigger a size-change rebuild loop.
+- **Sync status dialog.** The Calendars refresh glyph and the system-bar sync
+  action open the same square-cornered **Sync status** sheet sized to the app
+  slot, with the wrapped, scrollable status and half-width **Close** / **Sync
+  now** buttons.
+
+Watch management pages are text-heavy compared with the boards, so the editor
+and account forms use the space directly instead of wrapping fields in a
+scrolling area. For cached PARDEN data, keep in mind that the S3 has much less
+internal RAM than the Tab5: launching via an active development session on top
+of a large synced database can exhaust the SD-card DMA buffers. Normal launcher
+starts have enough headroom, and launching the app first (or syncing from a
+fresh settings/account skeleton) avoids the development-session overhead.
+
 ## Code map
 
 | File | Responsibility |
@@ -494,7 +571,7 @@ contacts remain a separate future service.
 | `roseplanner/main/Source/PlannerData.*` | Pure database model (accounts, calendars, items, tombstones, reminders), versioned format, v1/v2→v3 migration, parser and sample-data seeding helper for tests |
 | `roseplanner/main/Source/PlannerStore.*` | User-data-directory database file: load, atomic save, corrupt-file preservation |
 | `roseplanner/main/Source/PlannerSync.*` | Pure per-calendar sync planner (pull/push/conflict/delete rules) and plan application; no network I/O |
-| `roseplanner/main/Source/PlannerIcs.*` | Pure iCalendar codec: VEVENT/VTODO/VJOURNAL ↔ Event/Todo/Note, dates, completion, colour, VALARM reminder |
+| `roseplanner/main/Source/PlannerIcs.*` | Pure iCalendar codec: single resources and multi-component HTTPS .ics feeds (VEVENT/VTODO/VJOURNAL ↔ Event/Todo/Note, dates, completion, colour, VALARM reminder, content-hash ETags/UIDs, subscription URL normalization) |
 | `roseplanner/main/Source/PlannerCaldavParsing.*` | Pure WebDAV/CalDAV XML parsing for REPORT multistatus and PROPFIND discovery replies |
 | `roseplanner/main/Source/PlannerCaldav.*` | Background CalDAV transport over `http-module`: REPORT fetch, PUT uploads, DELETE tombstones |
 | `roseplanner-reminder-module/main/Source/module.cpp` | Background reminder service module: polls `planner.db`, dedupes via `reminders.state`, posts notifications even when the app is closed |
@@ -522,6 +599,10 @@ source ~/.espressif/v6.1/esp-idf/export.sh
 ./tt app build --path Apps/RosePlanner -a esp32p4
 ./tt app install Apps/RosePlanner/build/com.loelin.roseplanner.app --host tarden.local
 ./tt app run --path Apps/RosePlanner --host tarden.local
+
+# T-Watch Ultra (esp32s3)
+./tt app build --path Apps/RosePlanner -a esp32s3
+./tt app install Apps/RosePlanner/build/com.loelin.roseplanner.app --host loelin-TACDEN.local
 ```
 
 ## Tests
@@ -545,7 +626,9 @@ seeding helper), the sync planner (new remote items, initial uploads, clean
 pulls, remote moves, dirty uploads, conflicts both ways, read-only calendars,
 remote deletes and resurrections, tombstones, duplicate/empty remote UIDs, and
 `applySyncPlan` across two calendars), and the ICS/CalDAV codecs including
-VALARM reminder round trips.
+VALARM reminder round trips, multi-component .ics feeds (X-WR-CALNAME, VTODO,
+cancelled events, synthetic ETags and change detection, BOM/malformed input)
+and HTTPS/webcal subscription URL normalization.
 
 ### On-device UI test with Automatron
 
@@ -593,9 +676,10 @@ script in `tests/ui.auto` starts the app and checks:
    `/week` (switches to Week view) and `/sync` (opens Calendars with a status
    message); `/todo Pay rent` in Day view adds an untimed Todo that is then
    edited and deleted again;
-15. the Calendar picker in the Day editor cycles a new item from Personal to a
-   second local calendar, saves it there (the item's editor shows that
-   calendar), and the item and calendar are cleaned up again; Default view
+15. the Calendars panel Default button makes a second local calendar the
+   default for new items; the Day editor starts on it, moves a new item to
+   Personal, saves it, and moves the existing item back to Personal with the
+   same calendar arrows before deleting it and Calendar 2; Default view
    switches to Weekly, the app reopens on Week view after a restart, and
    switching back restores Monthly;
 16. event reminders: the editor shows all seven reminder chips for timed
@@ -616,9 +700,13 @@ script in `tests/ui.auto` starts the app and checks:
 19. the system-bar refresh sync button is present on the board; on the clean
    test account it opens Calendars with `No CalDAV calendars to sync`, and the
    back arrow returns to Month view;
-20. Options scrolls down to the Banded columns and Week view title cards; both
-   toggles turn on (and keep the Options scroll position), the Week title shows
-   `Week` with abbreviated months, and both toggles are restored to Off at the
+20. the CalDAV account form offers PARDEN, Custom and ICS providers; PARDEN
+   fills the PARDEN SSOT URL, ICS shows the ICS URL field and empty URL, and
+   Custom clears the URL again;
+21. Options scrolls down to the Banded columns, Week view title and Default
+   calendar cards; both toggles turn on (and keep the Options scroll
+   position), the Week title shows `Week` with abbreviated months, the Default
+   calendar card names Personal, and both toggles are restored to Off at the
    end.
 
 It does not depend on today's date and cleans up every item it creates. At the
@@ -661,5 +749,7 @@ Automatron is not bundled in this repository; use the copy from
    editor and database (schema v3), VALARM sync, and a background package
    module that posts Tactility notifications for due events even while
    RosePlanner is closed.
-7. **Later.** Watch-sized layout, optional Sunday start, optional voice input
-   or cloud-assisted quick add on top of the on-device parser.
+7. **T-Watch Ultra (done).** Compact 410 px watch mode with paged Day,
+   Calendars, account setup, Options and editor screens, target `esp32s3` and
+   shared data/sync/reminder code. Later: optional Sunday start, optional voice
+   input or cloud-assisted quick add on top of the on-device parser.

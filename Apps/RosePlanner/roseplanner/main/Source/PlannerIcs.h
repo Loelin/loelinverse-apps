@@ -23,6 +23,31 @@
 std::string plannerIcsUidFromHref(const std::string& href);
 
 /**
+ * Converts a calendar subscription URL (https:// or webcal://) to an HTTPS
+ * URL. Returns false for anything else, empty input, or URLs containing
+ * whitespace.
+ */
+bool normalizeIcsSubscriptionUrl(const std::string& input, std::string& out);
+
+/**
+ * Decodes every VEVENT/VTODO/VJOURNAL in an iCalendar feed (as served by an
+ * HTTPS .ics subscription). Each decoded component becomes a PlannerRemoteItem
+ * with a synthetic ETag derived from its content, so edits to items without an
+ * ETag or timestamp are still detected by the sync planner. Components without
+ * a UID get a stable UID based on that content hash and fallbackUidPrefix.
+ * @param fallbackUidPrefix prefix for components with no UID (e.g. "feed-3-")
+ * @param fallbackColor swatch index used when X-ROSEPLANNER-COLOR is absent
+ * @param out replaced with the decoded items
+ * @param recurringCount optional; incremented for each component with RRULE/RDATE
+ * @param calendarName optional; receives X-WR-CALNAME when present
+ * @return true when the text contains a VCALENDAR container (even if it has no
+ *         supported/valid items), false when it is not an iCalendar document
+ */
+bool decodePlannerIcsFeed(const std::string& ics, const std::string& fallbackUidPrefix, uint8_t fallbackColor,
+                          std::vector<PlannerRemoteItem>& out, int* recurringCount = nullptr,
+                          std::string* calendarName = nullptr);
+
+/**
  * Decodes the first VEVENT/VTODO/VJOURNAL in an iCalendar document.
  * @param fallbackUid UID to use when the component has none (usually from href)
  * @param fallbackColor swatch index used when X-ROSEPLANNER-COLOR is absent
